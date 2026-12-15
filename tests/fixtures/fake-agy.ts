@@ -142,11 +142,21 @@ switch (mode) {
     process.stderr.write("fatal: lost connection\n");
     process.exit(3);
     break;
-  case "hang":
+  case "hang": {
+    // One write, so the partial answer is already in the pipe when a test stops the run on `init`.
+    let lines = "";
+    const write = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string) => {
+      lines += chunk;
+      return true;
+    }) as typeof process.stdout.write;
     init();
     answer("Working on it");
+    process.stdout.write = write;
+    write(lines);
     setInterval(() => undefined, 1_000);
     break;
+  }
   default:
     process.stderr.write(`unknown fake mode ${mode}\n`);
     process.exit(64);

@@ -1,0 +1,194 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildArgs, parseLine, type RunRequest, runAgy } from "../src/agy.js";
+
+const FAKE = join(import.meta.dir, "fixtures", "fake-agy.ts");
+const dirs: string[] = [];
+
+function workdir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "agy-subagent-"));
+  dirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function request(
+  mode: string,
+  overrides: Partial<RunRequest> = {},
+): RunRequest & { record: string } {
+  const cwd = workdir();
+  const record = join(cwd, "record.json");
+  return {
+    command: [process.execPath, FAKE, `--fake-mode=${mode}`, `--fake-record=${record}`],
+    cwd,
+    task: "Summarise the repository",
+    timeoutMinutes: 5,
+    signal: new AbortController().signal,
+    record,
+    ...overrides,
+  };
+}
+
+function recorded(path: string): { args: string[]; cwd: string; pid: number } {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("buildArgs", () => {
+  test("passes the task as one --prompt= argument and asks for stream-json", () => {
+    const args = buildArgs({
+      command: ["agy"],
+      cwd: "/repo",
+      task: "--looks-like-a-flag",
+      timeoutMinutes: 30,
+      signal: new AbortController().signal,
+    });
+    expect(args).toEqual([
+      "--prompt=--looks-like-a-flag",
+      "--output-format",
+      "stream-json",
+      "--print-timeout",
+      "30m",
+    ]);
+  });
+
+  test("adds model, effort and conversation, after any leading command arguments", () => {
+    const args = buildArgs({
+      command: ["node", "cli.js"],
+      cwd: "/repo",
+      task: "t",
+      model: "gemini-4-hydrogen-high",
+      effort: "high",
+      conversationID: "abc",
+      timeoutMinutes: 10,
+      signal: new AbortController().signal,
+    });
+    expect(args[0]).toBe("cli.js");
+    expect(args.slice(-6)).toEqual([
+      "--model",
+      "gemini-4-hydrogen-high",
+      "--effort",
+      "high",
+      "--conversation",
+      "abc",
+    ]);
+  });
+});
+
+describe("parseLine", () => {
+  test("returns JSON objects and ignores everything else", () => {
+    expect(parseLine('{"event":"init"}')).toEqual({ event: "init" });
+    expect(parseLine("")).toBeUndefined();
+    expect(parseLine("not json")).toBeUndefined();
+    expect(parseLine("[1,2]")).toBeUndefined();
+  });
+});
+
+describe("runAgy", () => {
+  test("collects the result, usage and progress of a successful run", async () => {
+    const titles: string[] = [];
+    const req = request("success", { onProgress: (title) => titles.push(title) });
+    const result = await runAgy(req);
+
+    expect(result.status).toBe("SUCCESS");
+    expect(result.response).toBe("All done.\n");
+    expect(result.conversationID).toBe("conv-123");
+    expect(result.model).toBe("fake-model");
+    expect(result.durationSeconds).toBe(75.4);
+    expect(result.usage?.totalTokens).toBe(125);
+    expect(result.toolCalls).toBe(2);
+    expect(result.exitCode).toBe(0);
+    expect(titles[0]).toBe("Antigravity started");
+    expect(titles).toContain("Antigravity: run_command (2 tool calls)");
+
+    const launch = recorded(req.record);
+    expect(launch.cwd).toBe(req.cwd);
+    expect(launch.args).toContain("--prompt=Summarise the repository");
+  });
+
+  test("reports the CLI's error status and message", async () => {
+    const result = await runAgy(request("error"));
+    expect(result.status).toBe("ERROR");
+    expect(result.error).toBe("invalid model selection");
+    expect(result.exitCode).toBe(1);
+  });
+
+  test("keeps permission notices printed on stderr", async () => {
+    const result = await runAgy(request("notice"));
+    expect(result.status).toBe("SUCCESS");
+    expect(result.notices).toEqual([
+      "notice: run_command(rm -rf build) requires approval; add command(rm) to permissions.allow",
+    ]);
+  });
+
+  test("keeps tool errors", async () => {
+    const result = await runAgy(request("tool-error"));
+    expect(result.toolErrors).toEqual(["run_command: exit status 2"]);
+  });
+
+  test("counts a denied tool step and keeps the first line of its error", async () => {
+    const result = await runAgy(request("denied"));
+    expect(result.status).toBe("SUCCESS");
+    expect(result.toolCalls).toBe(1);
+    expect(result.toolErrors).toEqual([
+      'run_command: permission check failed for unsandboxed "for f in *.md": user denied permission to run command:',
+    ]);
+    expect(result.notices).toHaveLength(1);
+  });
+
+  test("fails with the streamed text and stderr when the CLI exits without a result", async () => {
+    const result = await runAgy(request("crash"));
+    expect(result.status).toBe("FAILED");
+    expect(result.response).toBe("Half an ans");
+    expect(result.error).toContain("code 3");
+    expect(result.stderrTail).toContain("fatal: lost connection");
+  });
+
+  test("stops the process when the signal aborts", async () => {
+    const controller = new AbortController();
+    const req = request("hang", {
+      signal: controller.signal,
+      killGraceMs: 200,
+      onProgress: (title) => {
+        if (title === "Antigravity started") controller.abort();
+      },
+    });
+    const result = await runAgy(req);
+    expect(result.status).toBe("CANCELLED");
+    expect(result.response).toBe("Working on it");
+    expect(alive(recorded(req.record).pid)).toBe(false);
+  });
+
+  test("kills a CLI that outlives its timeout", async () => {
+    const req = request("hang", { timeoutMinutes: 0.0005, backstopGraceMs: 50, killGraceMs: 200 });
+    const result = await runAgy(req);
+    expect(result.status).toBe("FAILED");
+    expect(result.error).toContain("did not finish");
+    expect(alive(recorded(req.record).pid)).toBe(false);
+  });
+
+  test("reports a missing executable", async () => {
+    const result = await runAgy({
+      command: [join(workdir(), "no-such-agy")],
+      cwd: workdir(),
+      task: "t",
+      timeoutMinutes: 1,
+      signal: new AbortController().signal,
+    });
+    expect(result.status).toBe("FAILED");
+    expect(result.error).toContain("could not start");
+  });
+});

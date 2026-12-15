@@ -41,14 +41,14 @@ automated enforcement classifies traffic.
 
 ## Install
 
-Add the plugin to `plugins` in `~/.config/opencode/opencode.json`, from npm or from a local
-checkout (`bun install && bun run build` first):
+Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode installs it from npm
+(a local checkout path also works, after `bun install && bun run build`):
 
 ```jsonc
 {
   "plugins": [
     {
-      "package": "/path/to/opencode-agy-subagent",
+      "package": "@raultov/opencode-agy-subagent@0.1.0",
       "options": { "timeoutMinutes": 30 }
     }
   ],
@@ -109,6 +109,13 @@ bun run typecheck
 bun test           # hermetic: a fake agy emits the documented stream-json events
 bun run build
 ```
+
+## Release
+
+CI runs Biome, the typecheck, the tests and the build on every push to `main`. Pushing a tag
+`vX.Y.Z` that matches `version` in `package.json` runs the same gate, publishes the package to npm
+with provenance (`NPM_TOKEN` repository secret) and creates the GitHub Release from the
+`CHANGELOG.md` section of that version.
 
 ## License
 

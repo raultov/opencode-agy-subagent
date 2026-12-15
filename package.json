@@ -1,5 +1,5 @@
 {
-  "name": "opencode-agy-subagent",
+  "name": "@raultov/opencode-agy-subagent",
   "version": "0.1.0",
   "description": "opencode V2 plugin that delegates complete tasks to the official Antigravity CLI (agy) in headless mode.",
   "type": "module",
@@ -13,6 +13,7 @@
   "files": [
     "dist",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "license": "MIT",
@@ -30,5 +31,28 @@
     "@types/bun": "^1.4.5",
     "tsup": "^8.5.1",
     "typescript": "^5.5.0"
+  },
+  "author": "raultov (https://github.com/raultov) <raultov@protonmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raultov/opencode-agy-subagent.git"
+  },
+  "homepage": "https://github.com/raultov/opencode-agy-subagent#readme",
+  "bugs": {
+    "url": "https://github.com/raultov/opencode-agy-subagent/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "antigravity",
+    "agy",
+    "subagent"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

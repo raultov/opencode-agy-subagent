@@ -32,7 +32,8 @@ automated enforcement classifies traffic.
 ## Requirements
 
 - opencode V2 (developed against 2.4.6).
-- The Antigravity CLI installed and signed in: run `agy` once interactively.
+- The Antigravity CLI installed and signed in: run `agy` once interactively. Without a sign-in
+  the tool fails at once and says so.
 - Every MCP server in `~/.gemini/config/mcp_config.json` must complete the CLI's handshake. agy
   1.5.31 sends `server/discover` before `initialize`, and a stdio server that ignores requests sent
   before `initialize` (instead of answering with an error) makes every headless run wait until its
@@ -48,7 +49,7 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 {
   "plugins": [
     {
-      "package": "@raultov/opencode-agy-subagent@0.1.0",
+      "package": "@raultov/opencode-agy-subagent@0.1.1",
       "options": { "timeoutMinutes": 30 }
     }
   ],

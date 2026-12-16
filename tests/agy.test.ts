@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildArgs, parseLine, type RunRequest, runAgy } from "../src/agy.js";
+import { buildArgs, NOT_SIGNED_IN_ERROR, parseLine, type RunRequest, runAgy } from "../src/agy.js";
 
 const FAKE = join(import.meta.dir, "fixtures", "fake-agy.ts");
 const dirs: string[] = [];
@@ -169,6 +169,17 @@ describe("runAgy", () => {
     const result = await runAgy(req);
     expect(result.status).toBe("CANCELLED");
     expect(result.response).toBe("Working on it");
+    expect(alive(recorded(req.record).pid)).toBe(false);
+  });
+
+  test("stops at once and says how to sign in when the CLI asks for authentication", async () => {
+    const req = request("auth", { killGraceMs: 200 });
+    const started = Date.now();
+    const result = await runAgy(req);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.status).toBe("FAILED");
+    expect(result.error).toBe(NOT_SIGNED_IN_ERROR);
+    expect(result.stderrTail).toBe("");
     expect(alive(recorded(req.record).pid)).toBe(false);
   });
 

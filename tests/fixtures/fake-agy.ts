@@ -136,6 +136,13 @@ switch (mode) {
     );
     result("SUCCESS", "");
     break;
+  case "auth":
+    // What agy 1.5.31 prints without a sign-in; it then waits about a minute for a code.
+    process.stderr.write(
+      "Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?client_id=fake\n\nWaiting for authentication (timeout 60s)...\n",
+    );
+    setInterval(() => undefined, 1_000);
+    break;
   case "crash":
     init();
     answer("Half an ans");

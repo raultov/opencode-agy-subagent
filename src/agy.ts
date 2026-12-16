@@ -110,6 +110,15 @@ const NOTICE_PATTERN =
 const MAX_NOTICES = 10;
 const STDERR_TAIL_CHARS = 4_000;
 
+/**
+ * What the CLI prints when it has no usable sign-in. It then waits about a minute for an
+ * authorization code that a headless run can never receive, so the run is stopped at once.
+ */
+const AUTH_PROMPT_PATTERN = /authentication required|run 'agy' to log in/i;
+
+export const NOT_SIGNED_IN_ERROR =
+  "the Antigravity CLI is not signed in: run `agy` once in a terminal and sign in, then retry";
+
 /** Mutable state collected while the stream is read. */
 class RunState {
   conversationID: string | undefined;
@@ -120,6 +129,7 @@ class RunState {
   readonly toolErrors: string[] = [];
   readonly notices: string[] = [];
   stderrTail = "";
+  authRequired = false;
 
   handleEvent(event: JsonObject, onProgress: ((title: string) => void) | undefined): void {
     const kind = asString(event.event);
@@ -158,8 +168,11 @@ class RunState {
     }
   }
 
-  handleStderr(chunk: string): void {
+  /** Returns true when this chunk shows the CLI asking for a sign-in. */
+  handleStderr(chunk: string): boolean {
     this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_TAIL_CHARS);
+    const asksForSignIn = !this.authRequired && AUTH_PROMPT_PATTERN.test(this.stderrTail);
+    if (asksForSignIn) this.authRequired = true;
     for (const line of chunk.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (trimmed === "" || !NOTICE_PATTERN.test(trimmed)) continue;
@@ -167,6 +180,7 @@ class RunState {
         this.notices.push(trimmed);
       }
     }
+    return asksForSignIn;
   }
 }
 
@@ -202,7 +216,7 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
   if (executable === undefined) throw new Error("no Antigravity CLI executable configured");
   const state = new RunState();
   const killGraceMs = request.killGraceMs ?? 5_000;
-  let stopReason: "cancelled" | "timeout" | undefined;
+  let stopReason: "cancelled" | "timeout" | "auth" | undefined;
   let spawnError: Error | undefined;
 
   const child = spawn(executable, buildArgs(request), {
@@ -212,7 +226,7 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
     windowsHide: true,
   });
 
-  const stop = (reason: "cancelled" | "timeout"): void => {
+  const stop = (reason: "cancelled" | "timeout" | "auth"): void => {
     stopReason ??= reason;
     stopProcess(child, killGraceMs);
   };
@@ -226,7 +240,9 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
   backstop.unref();
 
   child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => state.handleStderr(chunk));
+  child.stderr?.on("data", (chunk: string) => {
+    if (state.handleStderr(chunk)) stop("auth");
+  });
 
   const exited = new Promise<number | null>((resolve) => {
     child.once("error", (error) => {
@@ -266,6 +282,10 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
       response: "",
       error: `could not start "${executable}": ${spawnError.message}`,
     };
+  }
+  if (state.authRequired) {
+    // The CLI's output here is a sign-in URL the calling model cannot use.
+    return { ...base, status: "FAILED", response: "", error: NOT_SIGNED_IN_ERROR, stderrTail: "" };
   }
   const result = state.result;
   if (result === undefined || stopReason !== undefined) {

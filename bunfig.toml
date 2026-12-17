@@ -1,0 +1,3 @@
+[test]
+# Compile .tsx tests with OpenTUI's Solid transform, the one opencode applies to the TUI part.
+preload = ["@opentui/solid/preload"]

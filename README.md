@@ -9,6 +9,18 @@ Antigravity works as a subagent with its own harness, tools, sign-in and permiss
 can read and edit files and run commands in that directory, then reports back. opencode's model
 decides when a task is worth handing off, writes a self-contained brief, and reviews the result.
 
+While a run is in progress, the opencode TUI shows a status line above the prompt, in the session
+that called the tool and in the sessions above it:
+
+```text
+agy_task · Antigravity: run_command (12 tool calls) · 4m 10s · no update for 1m 30s
+```
+
+It holds the latest progress (start, tool calls, subagents), the time since the call started and,
+once a step has been quiet for 15 seconds, how long. opencode's generic renderer for plugin tools
+does not display progress metadata, so the package's `./tui` part (`src/tui.tsx`, compiled by
+opencode at load) draws it.
+
 ## Why a subagent and not a model provider
 
 Google's [Antigravity terms](https://antigravity.google/terms) (section 6) and
@@ -49,7 +61,7 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 {
   "plugins": [
     {
-      "package": "@raultov/opencode-agy-subagent@0.1.1",
+      "package": "@raultov/opencode-agy-subagent@0.2.0",
       "options": { "timeoutMinutes": 30 }
     }
   ],

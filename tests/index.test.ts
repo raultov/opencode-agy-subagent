@@ -27,6 +27,7 @@ interface Harness {
   tools: RegisteredTool[];
   asserts: Array<Record<string, unknown>>;
   progress: string[];
+  progressEvents: Array<Record<string, unknown>>;
   sessionDir: string;
   record: string;
   setup: () => Promise<void>;
@@ -56,6 +57,7 @@ function harness(options: Record<string, unknown>, deny = false): Harness {
   const tools: RegisteredTool[] = [];
   const asserts: Array<Record<string, unknown>> = [];
   const progress: string[] = [];
+  const progressEvents: Array<Record<string, unknown>> = [];
   const sessionDir = join(dir, "repo");
   const record = join(dir, "record.json");
   const context = {
@@ -82,6 +84,7 @@ function harness(options: Record<string, unknown>, deny = false): Harness {
     tools,
     asserts,
     progress,
+    progressEvents,
     sessionDir,
     record,
     setup: async () => {
@@ -98,6 +101,7 @@ function harness(options: Record<string, unknown>, deny = false): Harness {
         signal: signal ?? new AbortController().signal,
         progress: async (update: { title: string }) => {
           progress.push(update.title);
+          progressEvents.push(update as unknown as Record<string, unknown>);
         },
       });
     },
@@ -148,6 +152,14 @@ describe("agy_task plugin", () => {
     expect(out.content.startsWith("All done.")).toBe(true);
     expect(out.metadata).toEqual({ status: "SUCCESS", toolCalls: 2, conversationID: "conv-123" });
     expect(h.progress).toContain("Antigravity started");
+    const started = h.progressEvents.find((event) => event.title === "Antigravity started");
+    expect(started).toEqual({
+      title: "Antigravity started",
+      source: "agy_task",
+      startedAt: expect.any(Number),
+    });
+    // Every update of one call carries the same start time.
+    expect(new Set(h.progressEvents.map((event) => event.startedAt)).size).toBe(1);
   });
 
   test("does not start agy when permission is denied", async () => {

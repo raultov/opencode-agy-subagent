@@ -7,6 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
+### Added
+
+- TUI part (`./tui`, shipped as `src/tui.tsx`): while an `agy_task` call runs, a status line above
+  the prompt shows its latest progress, the time since it started and, after 15 seconds without an
+  update, how long it has been quiet. opencode's generic renderer for plugin tools does not display
+  progress metadata, so until now a run showed only "Running agy_task…" for many minutes.
+- Progress updates carry `source: "agy_task"` and the call's `startedAt`, so the TUI recognizes
+  them and keeps the right elapsed time after a reload.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed
@@ -33,6 +44,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tool steps that end in `ERROR` (failed or denied) count as tool calls and report the first line
   of their error.
 
-[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/raultov/opencode-agy-subagent/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/raultov/opencode-agy-subagent/releases/tag/v0.1.0

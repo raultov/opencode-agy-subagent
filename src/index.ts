@@ -10,6 +10,7 @@ import { define, type Plugin } from "@opencode/plugin/promise/plugin";
 import { runAgy } from "./agy.js";
 import { formatResult } from "./format.js";
 import { parseTaskInput, TASK_INPUT_SCHEMA } from "./input.js";
+import { progressMetadata } from "./progress.js";
 import { Semaphore } from "./semaphore.js";
 import { settingsFrom } from "./settings.js";
 
@@ -76,8 +77,11 @@ export function createAgySubagent(): Plugin {
               metadata: { task: input.task },
             });
 
+            const startedAt = Date.now();
             if (slots.free === 0) {
-              await toolCtx.progress({ title: "Waiting for a free Antigravity slot" });
+              await toolCtx.progress(
+                progressMetadata("Waiting for a free Antigravity slot", startedAt),
+              );
             }
             const release = await slots.acquire(toolCtx.signal);
             try {
@@ -95,7 +99,7 @@ export function createAgySubagent(): Plugin {
                 timeoutMinutes: settings.timeoutMinutes,
                 signal: toolCtx.signal,
                 onProgress: (title) => {
-                  void toolCtx.progress({ title }).catch(() => undefined);
+                  void toolCtx.progress(progressMetadata(title, startedAt)).catch(() => undefined);
                 },
               });
               return {

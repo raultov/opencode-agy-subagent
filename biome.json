@@ -8,7 +8,9 @@
   "files": {
     "includes": [
       "src/**/*.ts",
+      "src/**/*.tsx",
       "tests/**/*.ts",
+      "tests/**/*.tsx",
       "examples/**/*.ts",
       "*.ts",
       "*.js",

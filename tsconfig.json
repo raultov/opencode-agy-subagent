@@ -8,6 +8,8 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "types": ["bun"],
+    "jsx": "preserve",
+    "jsxImportSource": "@opentui/solid",
     "noEmit": true
   },
   "include": ["src/**/*", "tests/**/*", "examples/**/*"]

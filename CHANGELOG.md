@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-19
+
+### Added
+
+- The plugin registers an `agy` agent (mode `all`: Tab as the main agent, `@agy` as a subagent).
+  Its model gathers the context for a brief, hands the task to Antigravity with `agy_task` and
+  reviews the result, so nothing has to ask for the tool by name and no agent has to be defined in
+  `opencode.json`. Option `agent`: `model` (default: the model selected in opencode), `mode`, or
+  `false` for no agent. An `agents.agy` entry in `opencode.json` wins: the plugin fills in only the
+  fields it leaves out.
+- README: why the plugin offers an agent and not a model in `/model` (Google's FAQ forbids using the
+  Antigravity harness as the model backend of another agent loop).
+
 ## [0.4.0] - 2026-12-19
 
 ### Added
@@ -103,7 +116,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tool steps that end in `ERROR` (failed or denied) count as tool calls and report the first line
   of their error.
 
-[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.2.0...v0.3.0

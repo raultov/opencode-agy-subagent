@@ -7,6 +7,7 @@
  * task, which is the use Google's Antigravity terms permit.
  */
 import { define, type Plugin } from "@opencode/plugin/promise/plugin";
+import { type AgentEditorLike, defineAgent } from "./agent.js";
 import { formatResult } from "./format.js";
 import { parseTaskInput, TASK_INPUT_SCHEMA } from "./input.js";
 import { runSettings } from "./permissions.js";
@@ -15,6 +16,14 @@ import { Semaphore } from "./semaphore.js";
 import { settingsFrom } from "./settings.js";
 import { runTask } from "./task.js";
 
+export {
+  AGENT_DESCRIPTION,
+  AGENT_ID,
+  AGENT_SYSTEM,
+  type AgentSettings,
+  defineAgent,
+  parseModelRef,
+} from "./agent.js";
 export { buildArgs, parseLine, type RunRequest, type RunResult, runAgy } from "./agy.js";
 export { formatDuration, formatResult, truncateMiddle } from "./format.js";
 export { MAX_TASK_CHARS, parseTaskInput, TASK_INPUT_SCHEMA, type TaskInput } from "./input.js";
@@ -59,6 +68,13 @@ export function createAgySubagent(): Plugin {
     setup: async (ctx) => {
       const settings = settingsFrom((ctx.options ?? {}) as Record<string, unknown>);
       const slots = new Semaphore(settings.maxConcurrent);
+
+      const agent = settings.agent;
+      if (agent !== false) {
+        await ctx.agent.transform((editor) => {
+          defineAgent(editor as unknown as AgentEditorLike, agent);
+        });
+      }
 
       await ctx.tool.transform((editor) => {
         editor.add({

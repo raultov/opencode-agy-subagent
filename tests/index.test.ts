@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AgentDraft } from "../src/agent.js";
 import {
+  AGENT_DESCRIPTION,
+  AGENT_ID,
+  AGENT_SYSTEM,
   createAgySubagent,
   PERMISSION_ACTION,
   TASK_INPUT_SCHEMA,
@@ -25,6 +29,7 @@ interface RegisteredTool {
 
 interface Harness {
   tools: RegisteredTool[];
+  agents: Record<string, AgentDraft>;
   asserts: Array<Record<string, unknown>>;
   progress: string[];
   progressEvents: Array<Record<string, unknown>>;
@@ -70,9 +75,23 @@ function harness(options: Record<string, unknown>, deny = false): Harness {
   const progressEvents: Array<Record<string, unknown>> = [];
   const sessionDir = join(dir, "repo");
   const record = join(dir, "record.json");
+  const agents: Record<string, AgentDraft> = {};
+  const agentEditor = {
+    get: (id: string) => agents[id],
+    update: (id: string, update: (agent: AgentDraft) => void) => {
+      agents[id] ??= { mode: "primary" };
+      update(agents[id]);
+    },
+  };
   const context = {
     options,
     location: { directory: dir },
+    agent: {
+      transform: async (callback: (editor: typeof agentEditor) => void) => {
+        callback(agentEditor);
+        return { dispose: async () => undefined };
+      },
+    },
     tool: {
       transform: async (callback: (editor: { add: (tool: RegisteredTool) => void }) => void) => {
         callback({ add: (tool) => tools.push(tool) });
@@ -92,6 +111,7 @@ function harness(options: Record<string, unknown>, deny = false): Harness {
   const plugin = createAgySubagent();
   return {
     tools,
+    agents,
     asserts,
     progress,
     progressEvents,
@@ -127,6 +147,24 @@ describe("agy_task plugin", () => {
     expect(h.tools[0]?.description).toBe(TOOL_DESCRIPTION);
     expect(h.tools[0]?.input).toBe(TASK_INPUT_SCHEMA);
     expect(h.tools[0]?.options?.codemode).toBe(false);
+  });
+
+  test("registers the agy agent, with the configured model", async () => {
+    const h = harness({ agent: { model: "opencode-go/deepseek-v4.1-flash" } });
+    await h.setup();
+    expect(h.agents[AGENT_ID]).toEqual({
+      mode: "all",
+      description: AGENT_DESCRIPTION,
+      system: AGENT_SYSTEM,
+      model: { providerID: "opencode-go", id: "deepseek-v4.1-flash" },
+    });
+  });
+
+  test("registers no agent with agent: false", async () => {
+    const h = harness({ agent: false });
+    await h.setup();
+    expect(h.agents).toEqual({});
+    expect(h.tools).toHaveLength(1);
   });
 
   test("rejects invalid plugin options at setup", async () => {

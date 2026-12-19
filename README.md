@@ -8,6 +8,8 @@ returns its answer.
 Antigravity works as a subagent with its own harness, tools, sign-in and permission settings. It
 can read and edit files and run commands in that directory, then reports back. opencode's model
 decides when a task is worth handing off, writes a self-contained brief, and reviews the result.
+The plugin also registers an [`agy` agent](#the-agy-agent) that hands every task to Antigravity
+this way, so you select it with Tab or `@agy` instead of asking for the tool by name.
 
 While a run is in progress, the opencode TUI shows a status line above the prompt, in the session
 that called the tool and in the sessions above it:
@@ -63,7 +65,7 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 {
   "plugins": [
     {
-      "package": "@raultov/opencode-agy-subagent@0.4.0",
+      "package": "@raultov/opencode-agy-subagent@0.5.0",
       "options": { "timeoutMinutes": 30 }
     }
   ],
@@ -75,6 +77,50 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 Before each run the tool asks for the `agy` permission with the session directory as resource.
 What Antigravity may do during the run is set apart; see [Permissions](#permissions), including how
 to give it the [same access as an opencode agent](#same-access-as-an-opencode-agent).
+
+## The agy agent
+
+Besides the tool, the plugin registers an opencode agent named `agy`. Its model does not do the
+work: it gathers the context a brief needs, hands the task to Antigravity with `agy_task`, then
+checks the changed files and the checks Antigravity ran, and reports. There is nothing to ask for
+by name and no agent to define in `opencode.json`:
+
+- Select **agy** with Tab (or the agent picker) to work with it as the session's main agent.
+- Mention **@agy** from another agent to hand it one task as a subagent.
+
+By default the agent uses the model selected in opencode (`/model`), so you can pick a cheap model
+for the orchestration while Antigravity does the work. To pin one, set `agent.model`:
+
+```jsonc
+{
+  "package": "@raultov/opencode-agy-subagent@0.5.0",
+  "options": {
+    "agent": { "model": "opencode-go/deepseek-v4.1-flash" }
+  }
+}
+```
+
+| `agent` option | Default | Meaning |
+| --- | --- | --- |
+| `model` | the model selected in opencode | `provider/model` (optionally `#variant`) of the orchestrating model |
+| `mode` | `all` | `primary` (Tab only), `subagent` (`@agy` only) or `all` (both) |
+
+`"agent": false` registers no agent. An `agents.agy` entry in `opencode.json` still works and wins:
+the plugin fills in only the fields it leaves out (prompt, description, model, mode), so you can set
+just `"model"` there, or replace the prompt with your own `"system"`. Tested with opencode 2.6.4,
+including a session where the agent, asked to fix a bug without any mention of `agy_task`, briefed
+Antigravity, let it make the change, and ran the tests itself to check it.
+
+### Why an agent and not a model in `/model`
+
+`/model` lists models that opencode's own agent loop calls on every step, with its system prompt,
+tools and history, and for titles and summaries. Making Antigravity one of them would turn it into
+the inference backend of another harness, which Google's
+[FAQ](https://antigravity.google/docs/faq) names as not permitted: "repurpose the Antigravity
+harness as a raw model proxy for an external agent loop or inference backend". It permits "calling
+it as a tool or subagent from another harness" and "configuring it through supported customization
+and extension mechanisms (such as custom agents …)", which is what the `agy` agent and its tool do.
+See also [Why a subagent and not a model provider](#why-a-subagent-and-not-a-model-provider).
 
 ## Options
 
@@ -88,6 +134,7 @@ to give it the [same access as an opencode agent](#same-access-as-an-opencode-ag
 | `maxOutputChars` | `60000` | Longest result returned; longer answers keep their start and end |
 | `permissions` | none | `allow`, `ask` and `deny` rule lists for `agy_task` runs only (see [Permissions](#permissions)) |
 | `resumesAfterDenial` | `2` | Times a run that a denied action stopped is resumed; `0` returns it as it is |
+| `agent` | `{ "mode": "all" }` | The [agy agent](#the-agy-agent): `model` and `mode`, or `false` for none |
 
 ## Tool input
 
@@ -114,9 +161,9 @@ prints it as the run goes on. Run it in a terminal:
 
 ```sh
 # The most recently active conversation
-npx -y -p @raultov/opencode-agy-subagent@0.4.0 agy-follow
+npx -y -p @raultov/opencode-agy-subagent@0.5.0 agy-follow
 # A given conversation: the id the status line shows when the run starts, or its start
-npx -y -p @raultov/opencode-agy-subagent@0.4.0 agy-follow 39712717
+npx -y -p @raultov/opencode-agy-subagent@0.5.0 agy-follow 39712717
 ```
 
 It prints what the run has done so far, then each new step, until Ctrl+C (`--once` stops at the
@@ -198,7 +245,7 @@ delegated runs that same access, allow every Antigravity action:
 
 ```jsonc
 {
-  "package": "@raultov/opencode-agy-subagent@0.4.0",
+  "package": "@raultov/opencode-agy-subagent@0.5.0",
   "options": {
     "permissions": {
       "allow": [

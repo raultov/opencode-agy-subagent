@@ -1,3 +1,4 @@
+import { AGENT_MODES, type AgentMode, type AgentSettings, parseModelRef } from "./agent.js";
 import { type PermissionRules, parsePermissionRules } from "./permissions.js";
 
 /** Reasoning effort levels the Antigravity CLI accepts (`agy --effort`). */
@@ -26,6 +27,8 @@ export interface AgySettings {
   readonly permissions?: PermissionRules;
   /** Times a run that a denied action ended is resumed, so Antigravity carries on or reports. */
   readonly resumesAfterDenial: number;
+  /** The `agy` agent the plugin registers; `false` registers none. */
+  readonly agent: AgentSettings | false;
 }
 
 export const DEFAULT_SETTINGS: AgySettings = {
@@ -34,7 +37,33 @@ export const DEFAULT_SETTINGS: AgySettings = {
   maxConcurrent: 2,
   maxOutputChars: 60_000,
   resumesAfterDenial: 2,
+  agent: { mode: "all" },
 };
+
+function agentSettings(value: unknown): AgentSettings | false {
+  if (value === undefined || value === true) return DEFAULT_SETTINGS.agent;
+  if (value === false) return false;
+  const invalid = (detail: string): Error =>
+    new Error(`opencode-agy-subagent: option "agent" ${detail}`);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw invalid('must be false, or an object with optional "model" and "mode"');
+  }
+  const { model, mode, ...rest } = value as Record<string, unknown>;
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw invalid(`has unknown keys: ${unknown.join(", ")}`);
+  if (mode !== undefined && !(AGENT_MODES as readonly unknown[]).includes(mode)) {
+    throw invalid(`"mode" must be one of ${AGENT_MODES.join(", ")}`);
+  }
+  let ref: AgentSettings["model"];
+  if (model !== undefined) {
+    ref = typeof model === "string" ? parseModelRef(model) : undefined;
+    if (ref === undefined) throw invalid('"model" must look like "provider/model"');
+  }
+  return {
+    mode: (mode as AgentMode | undefined) ?? "all",
+    ...(ref === undefined ? {} : { model: ref }),
+  };
+}
 
 function optionalString(options: Record<string, unknown>, key: string): string | undefined {
   const value = options[key];
@@ -82,5 +111,6 @@ export function settingsFrom(options: Record<string, unknown>): AgySettings {
       DEFAULT_SETTINGS.resumesAfterDenial,
       0,
     ),
+    agent: agentSettings(options.agent),
   };
 }

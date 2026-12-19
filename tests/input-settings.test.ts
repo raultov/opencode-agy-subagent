@@ -52,6 +52,7 @@ describe("settingsFrom", () => {
         maxOutputChars: 1_000,
         permissions: { allow: ["command(bun)"] },
         resumesAfterDenial: 0,
+        agent: { model: "opencode-go/deepseek-v4.1-flash", mode: "subagent" },
       }),
     ).toEqual({
       executable: "/opt/agy",
@@ -62,7 +63,21 @@ describe("settingsFrom", () => {
       maxOutputChars: 1_000,
       permissions: { allow: ["command(bun)"] },
       resumesAfterDenial: 0,
+      agent: { mode: "subagent", model: { providerID: "opencode-go", id: "deepseek-v4.1-flash" } },
     });
+  });
+
+  test("registers the agent by default and not with agent: false", () => {
+    expect(settingsFrom({}).agent).toEqual({ mode: "all" });
+    expect(settingsFrom({ agent: true }).agent).toEqual({ mode: "all" });
+    expect(settingsFrom({ agent: false }).agent).toBe(false);
+  });
+
+  test("rejects an invalid agent option by name", () => {
+    expect(() => settingsFrom({ agent: "agy" })).toThrow('option "agent" must be false');
+    expect(() => settingsFrom({ agent: { model: "deepseek" } })).toThrow('"model" must look like');
+    expect(() => settingsFrom({ agent: { mode: "main" } })).toThrow('"mode" must be one of');
+    expect(() => settingsFrom({ agent: { system: "x" } })).toThrow("unknown keys: system");
   });
 
   test("rejects invalid options by name", () => {

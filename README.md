@@ -61,7 +61,7 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 {
   "plugins": [
     {
-      "package": "@raultov/opencode-agy-subagent@0.3.0",
+      "package": "@raultov/opencode-agy-subagent@0.3.1",
       "options": { "timeoutMinutes": 30 }
     }
   ],
@@ -71,6 +71,8 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 ```
 
 Before each run the tool asks for the `agy` permission with the session directory as resource.
+What Antigravity may do during the run is set apart; see [Permissions](#permissions), including how
+to give it the [same access as an opencode agent](#same-access-as-an-opencode-agent).
 
 ## Options
 
@@ -103,12 +105,23 @@ Linux and macOS).
 
 ## Permissions
 
-What Antigravity may do without asking depends on the CLI's
-[headless permissions](https://antigravity.google/docs/cli/headless#permissions-in-headless-mode).
-Since agy 1.5.7 headless runs use `auto` mode where available: workspace edits and commands in the
-terminal sandbox run, and commands that must leave the sandbox (network access, files outside the
-workspace) go through a safety check. Nobody can approve what that check does not clear, so it is
-denied.
+Two separate checks apply to a delegated task:
+
+1. **opencode** asks for the `agy` permission once, before the run (see [Install](#install)).
+2. **Antigravity** decides on every action during the run, with its own rules. opencode's rules
+   for its agents (`shell`, `edit`, `read`, …) do not reach it.
+
+### Antigravity's rules by default
+
+Without the `permissions` option, the CLI's
+[headless permissions](https://antigravity.google/docs/cli/headless#permissions-in-headless-mode)
+and the rules in `~/.gemini/antigravity-cli/settings.json` apply. Since agy 1.5.7 headless runs use
+`auto` mode where available: workspace edits and commands in the terminal sandbox run, and commands
+that must leave the sandbox (network access, files outside the workspace) go through a safety
+check. Nobody can approve during a run what neither a rule nor that check allows, so it is denied.
+The check is not deterministic: the same command may pass one run and be denied the next.
+
+### When an action is denied
 
 Since agy 1.6 a denied action **ends the run at once**: the CLI reports `SUCCESS` with an empty
 answer and lists the action in `denied_actions`. The plugin reports such a run as `DENIED`, names
@@ -117,26 +130,93 @@ conversation: it tells Antigravity the action stays denied and asks it to carry 
 to report what it did, what is left and what needs approval. Each resume uses the time left of
 `timeoutMinutes`.
 
-To let delegated runs do more without changing your global Antigravity settings, give the plugin
-its own rules, in the CLI's [rule syntax](https://antigravity.google/docs/permissions?tab=cli):
+An action that one of your `deny` rules blocks does not end the run: the step fails, Antigravity
+carries on, and the report lists the failure under tool errors.
 
-```jsonc
-"options": {
-  "permissions": {
-    "allow": ["command(bun)", "command(cargo)", "command(git)", "read_url(*)"],
-    "deny": ["command(git push)"]
-  }
-}
-```
+### Rules for `agy_task` runs only
+
+The `permissions` option holds `allow`, `ask` and `deny` lists in the CLI's
+[rule syntax](https://antigravity.google/docs/permissions?tab=cli) (`command(…)`, `read_file(…)`,
+`write_file(…)`, `read_url(…)`, `execute_url(…)`, `mcp(…)`). They apply to delegated runs only, so
+your global Antigravity settings and interactive `agy` sessions stay as they are.
 
 The plugin passes them with `agy --settings`, which applies to that run only. That flag replaces
 the whole `permissions` object of `~/.gemini/antigravity-cli/settings.json`, so the plugin reads
 your rules from that file on every call and adds its own to them; it never writes the file. If the
 file cannot be read, the run goes ahead with your rules alone and the report warns about it.
-Deny rules win over allow rules, and the CLI matches some commands only in full (for example those
-with `$(…)` or `{a,b}`), so a prefix rule such as `command(curl)` does not cover every `curl`
-command. `command(*)` allows every command. The plugin never passes
-`--dangerously-skip-permissions`.
+Rules decide before `auto` mode's safety check, so an allowed action is never denied at random.
+The plugin never passes `--dangerously-skip-permissions`.
+
+### Same access as an opencode agent
+
+opencode V2's [default policy](https://opencode.ai/docs/permissions#defaults) allows every action
+to an agent without its own rules; only the `read` tool asks before it reads `.env` files. To give
+delegated runs that same access, allow every Antigravity action:
+
+```jsonc
+{
+  "package": "@raultov/opencode-agy-subagent@0.3.1",
+  "options": {
+    "permissions": {
+      "allow": [
+        "command(*)",
+        "read_file(*)",
+        "write_file(*)",
+        "read_url(*)",
+        "execute_url(*)",
+        "mcp(*)"
+      ]
+    }
+  }
+}
+```
+
+| opencode action | Antigravity rule | What it allows |
+| --- | --- | --- |
+| `shell` | `command(*)` | Every command, in or outside the terminal sandbox, including lines with `$(…)` |
+| `read`, `glob`, `grep`, `external_directory` | `read_file(*)` | Reading any path |
+| `edit` (edit, write, patch) | `write_file(*)` | Writing any path |
+| `webfetch` | `read_url(*)` | Fetching any site; it also opens the sandbox's network to every domain |
+| Browser automation (an MCP server in opencode) | `execute_url(*)` | Antigravity's browser subagent opening any site |
+| `<server>_<tool>` (MCP) | `mcp(*)` | Every tool of the servers in `~/.gemini/config/mcp_config.json` |
+
+Tested with agy 1.6.1 in `accept-edits` mode, where every action without a rule needs approval:
+without these rules, an `rm -rf` of a directory outside the workspace and the overwrite of a file in
+a hidden directory outside it were both denied; with them, both ran.
+
+What still differs from an opencode agent:
+
+- **`.env` files.** Antigravity's file rules take paths, not patterns, so they cannot ask for
+  `*.env` alone: Antigravity reads `.env` files without asking. An opencode agent can as well,
+  through `shell`, since only its `read` tool asks.
+- **`ask` cannot be answered.** Nobody can approve an action during a run, so an `ask` rule here
+  works as a `deny`.
+- **The CLI's fixed guardrails stay.** For example, Antigravity's own credential files remain out
+  of reach.
+- **The rules do not follow opencode's.** The plugin does not read opencode's permission rules; if
+  you restrict an agent there (say, deny `git push *`), add the matching rule here as well.
+
+### Deny rules
+
+A deny rule wins over any allow rule, so you can allow everything and list what not to do. Two
+limits, both tested with agy 1.6.1:
+
+- **Write them as `regex:` rules.** The CLI matches command lines that contain `$(…)`, backticks,
+  `{a,b}` and similar constructs only in full, so the prefix rule `command(curl)` stops
+  `curl https://…` but not `curl $(echo https://…)`, which `command(*)` then allows.
+  `command(regex:.*curl.*)` stops both.
+- **They are not a security boundary.** No deny rule stops `bash -c 'curl …'`, `python -c …` or a
+  script that Antigravity writes and then runs. Deny rules prevent accidents. To restrict what
+  Antigravity can run, list the commands it may run instead of `command(*)`.
+
+```jsonc
+"permissions": {
+  "allow": ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"],
+  "deny": ["command(regex:.*sudo.*)"]
+}
+```
+
+### Terminal sandbox on Ubuntu
 
 On Ubuntu and other systems that restrict unprivileged user namespaces
 (`kernel.apparmor_restrict_unprivileged_userns = 1`), the CLI's terminal sandbox is unavailable

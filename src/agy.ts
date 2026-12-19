@@ -137,16 +137,35 @@ export const DENIED_ERROR =
 
 const MAX_TARGET_CHARS = 200;
 
+/** A tool step a denial may belong to: what it acts on, and whether it runs a command. */
+interface ToolTarget {
+  readonly target: string | undefined;
+  readonly command: boolean;
+}
+
 /** What a tool step acts on: its command line, or else its first text parameter (a path, a URL). */
-function toolTarget(parameters: unknown): string | undefined {
+function toolTarget(parameters: unknown): ToolTarget {
   const params = asObject(parameters);
-  if (!params) return undefined;
+  const commandLine = asString(params?.CommandLine);
   const value =
-    asString(params.CommandLine) ??
-    Object.values(params).find((entry): entry is string => typeof entry === "string");
+    commandLine ??
+    Object.values(params ?? {}).find((entry): entry is string => typeof entry === "string");
   const line = value?.replace(/\s+/g, " ").trim();
-  if (line === undefined || line === "") return undefined;
-  return line.length > MAX_TARGET_CHARS ? `${line.slice(0, MAX_TARGET_CHARS)}…` : line;
+  const target =
+    line === undefined || line === ""
+      ? undefined
+      : line.length > MAX_TARGET_CHARS
+        ? `${line.slice(0, MAX_TARGET_CHARS)}…`
+        : line;
+  return { target, command: commandLine !== undefined };
+}
+
+/** Removes and returns the latest step of the wanted kind. */
+function takeLatest(pool: ToolTarget[], command: boolean): ToolTarget | undefined {
+  for (let index = pool.length - 1; index >= 0; index -= 1) {
+    if (pool[index]?.command === command) return pool.splice(index, 1)[0];
+  }
+  return undefined;
 }
 
 /** Mutable state collected while the stream is read. */
@@ -159,8 +178,13 @@ class RunState {
   readonly toolErrors: string[] = [];
   readonly notices: string[] = [];
   readonly deniedActions: string[] = [];
-  /** Targets of tool steps that finished with neither output nor error, as denied steps do. */
-  private readonly unanswered: Array<string | undefined> = [];
+  /**
+   * Tool steps, by step index, that have not finished or finished with neither output nor error:
+   * a denied step ends either way, and so does a successful file write.
+   */
+  private readonly unanswered = new Map<number, ToolTarget>();
+  /** Key for a step without an index; such a step cannot be matched to its start. */
+  private unindexed = -1;
   stderrTail = "";
   authRequired = false;
 
@@ -182,10 +206,19 @@ class RunState {
       // Since agy 1.6 a denied action ends the run at once, and the result lists it.
       const denied = this.result?.denied_actions;
       if (Array.isArray(denied)) {
-        denied.forEach((entry, index) => {
+        const actions = denied.map((entry) => {
           const item = asObject(entry);
-          const action = asString(item?.action) ?? asString(item?.display_name) ?? "action";
-          this.addDenial(action, this.unanswered[this.unanswered.length - denied.length + index]);
+          return asString(item?.action) ?? asString(item?.display_name) ?? "action";
+        });
+        // Each denial takes the latest step of its kind, so a later file write is not mistaken
+        // for a denied command.
+        const pool = [...this.unanswered.values()];
+        const targets = [...actions]
+          .reverse()
+          .map((action) => takeLatest(pool, action === "command")?.target)
+          .reverse();
+        actions.forEach((action, index) => {
+          this.addDenial(action, targets[index]);
         });
       }
       return;
@@ -196,6 +229,10 @@ class RunState {
     this.conversationID ??= asString(step.conversation_id);
     const stepType = asString(step.step_type);
     const state = asString(step.state);
+    const stepIndex = asNumber(step.step_index);
+    if (stepType === "tool" && state === "ACTIVE" && stepIndex !== undefined) {
+      this.unanswered.set(stepIndex, toolTarget(asObject(step.tool_info)?.parameters));
+    }
     if (stepType === "agent_response") {
       this.streamedText += asString(step.text_delta) ?? "";
       return;
@@ -208,12 +245,13 @@ class RunState {
       const error = asObject(info?.error);
       const message = asString(error?.message) ?? (state === "ERROR" ? "failed" : undefined);
       if (message !== undefined) this.toolErrors.push(`${toolName}: ${firstLine(message)}`);
-      const target = toolTarget(info?.parameters);
+      const tool = toolTarget(info?.parameters);
+      if (stepIndex !== undefined) this.unanswered.delete(stepIndex);
       // agy 1.5 reported a denial as a failed step with a PERMISSION error.
       if (asString(error?.type) === "PERMISSION") {
-        this.addDenial(toolName === "run_command" ? "command" : toolName, target);
+        this.addDenial(toolName === "run_command" ? "command" : toolName, tool.target);
       } else if (message === undefined && info?.output === undefined) {
-        this.unanswered.push(target);
+        this.unanswered.set(stepIndex ?? this.unindexed--, tool);
       }
       onProgress?.(`Antigravity: ${toolName} (${this.toolCalls} tool calls)`);
       return;

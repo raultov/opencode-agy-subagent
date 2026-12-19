@@ -189,6 +189,12 @@ describe("runAgy", () => {
     expect(result.deniedActions).toEqual(["command(curl -sSI https://example.com)"]);
   });
 
+  test("matches a denied command with a command step, not with a later file write", async () => {
+    const result = await runAgy(request("denied-after-write"));
+    expect(result.status).toBe("DENIED");
+    expect(result.deniedActions).toEqual(["command(npm install)"]);
+  });
+
   test("keeps a successful run with an answer successful and lists no denial", async () => {
     const result = await runAgy(request("success"));
     expect(result.deniedActions).toEqual([]);

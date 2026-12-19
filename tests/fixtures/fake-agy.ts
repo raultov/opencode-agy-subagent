@@ -175,6 +175,29 @@ switch (mode) {
   case "denied-run":
     deniedRun();
     break;
+  case "denied-after-write": {
+    // A denied command that never reports DONE, then a file write that succeeds without output.
+    init();
+    const step = (index: number, state: string, tool: string, parameters: unknown): void =>
+      emit({
+        event: "step_update",
+        step_update: {
+          conversation_id: conversation,
+          step_index: index,
+          state,
+          step_type: "tool",
+          tool_name: tool,
+          tool_info: { name: tool, parameters },
+        },
+      });
+    step(2, "ACTIVE", "run_command", { CommandLine: "npm install" });
+    step(3, "ACTIVE", "write_file", { Path: "/repo/notes.md" });
+    step(3, "DONE", "write_file", { Path: "/repo/notes.md" });
+    result("SUCCESS", "", undefined, {
+      denied_actions: [{ action: "command", display_name: "Bash" }],
+    });
+    break;
+  }
   case "deny-then-report":
     if (resumed) {
       init();

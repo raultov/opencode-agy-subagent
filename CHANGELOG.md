@@ -7,6 +7,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-19
+
+### Fixed
+
+- A denied command is no longer reported with the path of a file written after it (for example
+  `command(/repo/notes.md)`). A successful file write ends without output, as a denied step does,
+  and the denial took the latest such step. Each denial now takes the latest step of its kind,
+  including one that started and never finished.
+
+### Documentation
+
+- README: how the plugin's rules relate to opencode's, how to give `agy_task` runs the same access
+  as an opencode agent with the default policy (tested with agy 1.6.1), what still differs, and
+  why deny rules should be `regex:` rules and are not a security boundary. The earlier example
+  `command(git push)` was a prefix deny rule, which a command with `$(…)` gets past.
+
 ## [0.3.0] - 2026-12-19
 
 ### Fixed
@@ -70,7 +86,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tool steps that end in `ERROR` (failed or denied) count as tool calls and report the first line
   of their error.
 
-[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/raultov/opencode-agy-subagent/compare/v0.1.0...v0.1.1

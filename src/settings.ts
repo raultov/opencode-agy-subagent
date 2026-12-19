@@ -1,3 +1,5 @@
+import { type PermissionRules, parsePermissionRules } from "./permissions.js";
+
 /** Reasoning effort levels the Antigravity CLI accepts (`agy --effort`). */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -20,6 +22,10 @@ export interface AgySettings {
   readonly maxConcurrent: number;
   /** Longest answer returned to the calling model; longer ones keep their start and end. */
   readonly maxOutputChars: number;
+  /** Permission rules for delegated runs only, added to the user's Antigravity rules. */
+  readonly permissions?: PermissionRules;
+  /** Times a run that a denied action ended is resumed, so Antigravity carries on or reports. */
+  readonly resumesAfterDenial: number;
 }
 
 export const DEFAULT_SETTINGS: AgySettings = {
@@ -27,6 +33,7 @@ export const DEFAULT_SETTINGS: AgySettings = {
   timeoutMinutes: 30,
   maxConcurrent: 2,
   maxOutputChars: 60_000,
+  resumesAfterDenial: 2,
 };
 
 function optionalString(options: Record<string, unknown>, key: string): string | undefined {
@@ -38,11 +45,17 @@ function optionalString(options: Record<string, unknown>, key: string): string |
   return value.trim();
 }
 
-function positiveInteger(options: Record<string, unknown>, key: string, fallback: number): number {
+function integer(
+  options: Record<string, unknown>,
+  key: string,
+  fallback: number,
+  min: 0 | 1 = 1,
+): number {
   const value = options[key];
   if (value === undefined) return fallback;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-    throw new Error(`opencode-agy-subagent: option "${key}" must be a positive integer`);
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
+    const kind = min === 1 ? "a positive integer" : "a non-negative integer";
+    throw new Error(`opencode-agy-subagent: option "${key}" must be ${kind}`);
   }
   return value;
 }
@@ -54,12 +67,20 @@ export function settingsFrom(options: Record<string, unknown>): AgySettings {
     throw new Error(`opencode-agy-subagent: option "effort" must be one of ${EFFORTS.join(", ")}`);
   }
   const model = optionalString(options, "model");
+  const permissions = parsePermissionRules(options.permissions);
   return {
     executable: optionalString(options, "executable") ?? DEFAULT_SETTINGS.executable,
     ...(model === undefined ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
-    timeoutMinutes: positiveInteger(options, "timeoutMinutes", DEFAULT_SETTINGS.timeoutMinutes),
-    maxConcurrent: positiveInteger(options, "maxConcurrent", DEFAULT_SETTINGS.maxConcurrent),
-    maxOutputChars: positiveInteger(options, "maxOutputChars", DEFAULT_SETTINGS.maxOutputChars),
+    timeoutMinutes: integer(options, "timeoutMinutes", DEFAULT_SETTINGS.timeoutMinutes),
+    maxConcurrent: integer(options, "maxConcurrent", DEFAULT_SETTINGS.maxConcurrent),
+    maxOutputChars: integer(options, "maxOutputChars", DEFAULT_SETTINGS.maxOutputChars),
+    ...(permissions === undefined ? {} : { permissions }),
+    resumesAfterDenial: integer(
+      options,
+      "resumesAfterDenial",
+      DEFAULT_SETTINGS.resumesAfterDenial,
+      0,
+    ),
   };
 }

@@ -69,7 +69,12 @@ const answer = (text: string): void =>
       text_delta: text,
     },
   });
-const result = (status: string, response: string, error?: string): void =>
+const result = (
+  status: string,
+  response: string,
+  error?: string,
+  extra: Record<string, unknown> = {},
+): void =>
   emit({
     event: "result",
     result: {
@@ -80,8 +85,39 @@ const result = (status: string, response: string, error?: string): void =>
       duration_seconds: 75.4,
       num_turns: 1,
       usage,
+      ...extra,
     },
   });
+/** Shape seen from agy 1.6.1: the denied step ends without output and the CLI stops the run. */
+const deniedRun = (): void => {
+  init();
+  toolStep(1);
+  const step = (state: string, info: Record<string, unknown>): void =>
+    emit({
+      event: "step_update",
+      step_update: {
+        conversation_id: conversation,
+        step_index: 2,
+        state,
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: info,
+      },
+    });
+  const info = {
+    name: "run_command",
+    parameters: { CommandLine: "curl -sSI https://example.com" },
+  };
+  step("ACTIVE", info);
+  step("DONE", info);
+  process.stderr.write(
+    'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.\n',
+  );
+  result("SUCCESS", "", undefined, {
+    denied_actions: [{ action: "command", display_name: "Bash" }],
+  });
+};
+const resumed = args.includes("--conversation");
 
 switch (mode) {
   case "success":
@@ -135,6 +171,18 @@ switch (mode) {
       'jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json\n',
     );
     result("SUCCESS", "");
+    break;
+  case "denied-run":
+    deniedRun();
+    break;
+  case "deny-then-report":
+    if (resumed) {
+      init();
+      answer("Could not fetch the headers; run curl yourself.\n");
+      result("SUCCESS", "Could not fetch the headers; run curl yourself.\n");
+    } else {
+      deniedRun();
+    }
     break;
   case "auth":
     // What agy 1.5.31 prints without a sign-in; it then waits about a minute for a code.

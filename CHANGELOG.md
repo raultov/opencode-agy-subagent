@@ -7,6 +7,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
+### Fixed
+
+- A run that headless mode stopped by denying an action no longer comes back as `SUCCESS` with no
+  answer. Since agy 1.6 the CLI ends the run at the first denied action and lists it only in the
+  result's `denied_actions`. The plugin now reports `DENIED`, names the action with its command or
+  path (for example `command(npm install)`) and resumes the conversation so Antigravity carries on
+  without it or reports what is left. The older shape, a tool step that fails with a `PERMISSION`
+  error, counts as a denial too.
+
+### Added
+
+- `resumesAfterDenial` option (default `2`): how often a run that a denied action stopped is
+  resumed; each resume uses the time left of `timeoutMinutes`.
+- `permissions` option: `allow`, `ask` and `deny` rules for `agy_task` runs only, passed with
+  `agy --settings` and added to the rules in `~/.gemini/antigravity-cli/settings.json`, which the
+  plugin reads but never writes.
+- The tool description tells the calling model that actions nobody approved are denied and listed
+  in the report.
+
+### Changed
+
+- The report lists denied actions apart from the CLI's permission notices, and leaves out the CLI's
+  own lines about a denial it already lists.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
@@ -44,7 +70,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tool steps that end in `ERROR` (failed or denied) count as tool calls and report the first line
   of their error.
 
-[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/raultov/opencode-agy-subagent/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/raultov/opencode-agy-subagent/releases/tag/v0.1.0

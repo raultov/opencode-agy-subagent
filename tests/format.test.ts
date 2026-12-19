@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { RunResult } from "../src/agy.js";
 import { formatDuration, formatResult, truncateMiddle } from "../src/format.js";
+import type { TaskResult } from "../src/task.js";
 
-function result(overrides: Partial<RunResult> = {}): RunResult {
+function result(overrides: Partial<TaskResult> = {}): TaskResult {
   return {
     status: "SUCCESS",
     response: "The answer.",
@@ -19,8 +19,10 @@ function result(overrides: Partial<RunResult> = {}): RunResult {
     toolCalls: 3,
     toolErrors: [],
     notices: [],
+    deniedActions: [],
     exitCode: 0,
     stderrTail: "",
+    resumes: 0,
     ...overrides,
   };
 }
@@ -73,13 +75,43 @@ describe("formatResult", () => {
     expect(out).toContain("CLI output (last lines):\na\nb\nfatal: x");
   });
 
-  test("lists skipped actions and tool errors", () => {
+  test("lists permission notices and tool errors", () => {
     const out = formatResult(
       result({ notices: ["command(rm) requires approval"], toolErrors: ["run_command: exit 2"] }),
       10_000,
     );
-    expect(out).toContain("- command(rm) requires approval");
+    expect(out).toContain("Permission notices from the CLI:\n- command(rm) requires approval");
     expect(out).toContain("- run_command: exit 2");
+  });
+
+  test("lists denied actions, how to allow them, and the resumes", () => {
+    const out = formatResult(
+      result({ deniedActions: ["command(npm install)"], resumes: 1 }),
+      10_000,
+    );
+    expect(out).toContain("resumed it 1 time so Antigravity could carry on");
+    expect(out).toContain("the plugin's `permissions` option):\n- command(npm install)");
+  });
+
+  test("leaves out the CLI's lines about a denial it already lists", () => {
+    const out = formatResult(
+      result({
+        status: "DENIED",
+        response: "",
+        error: "denied",
+        deniedActions: ["command(npm install)"],
+        stderrTail: "jetski: no output produced",
+      }),
+      10_000,
+    );
+    expect(out).toContain("Error: denied");
+    expect(out).not.toContain("CLI output");
+  });
+
+  test("adds warnings", () => {
+    expect(formatResult(result(), 10_000, ["rules not applied"])).toContain(
+      "Warning: rules not applied",
+    );
   });
 
   test("omits the review note when no tool ran", () => {

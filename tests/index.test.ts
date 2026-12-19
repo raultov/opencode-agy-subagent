@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -38,19 +38,29 @@ interface Harness {
 }
 
 let dir: string;
-const savedEnv = { mode: process.env.FAKE_AGY_MODE, record: process.env.FAKE_AGY_RECORD };
+const savedEnv = {
+  mode: process.env.FAKE_AGY_MODE,
+  record: process.env.FAKE_AGY_RECORD,
+  home: process.env.HOME,
+};
+
+function restore(name: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "agy-plugin-"));
   chmodSync(FAKE, 0o755);
+  // The plugin reads the user's Antigravity settings from the home directory.
+  process.env.HOME = dir;
 });
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
-  if (savedEnv.mode === undefined) delete process.env.FAKE_AGY_MODE;
-  else process.env.FAKE_AGY_MODE = savedEnv.mode;
-  if (savedEnv.record === undefined) delete process.env.FAKE_AGY_RECORD;
-  else process.env.FAKE_AGY_RECORD = savedEnv.record;
+  restore("FAKE_AGY_MODE", savedEnv.mode);
+  restore("FAKE_AGY_RECORD", savedEnv.record);
+  restore("HOME", savedEnv.home);
 });
 
 function harness(options: Record<string, unknown>, deny = false): Harness {
@@ -124,7 +134,6 @@ describe("agy_task plugin", () => {
   });
 
   test("asks permission for the session directory, then runs agy there", async () => {
-    const { mkdirSync } = await import("node:fs");
     const h = harness({ executable: FAKE, model: "gemini-4-hydrogen-low", effort: "low" });
     mkdirSync(h.sessionDir);
     process.env.FAKE_AGY_MODE = "success";
@@ -149,6 +158,8 @@ describe("agy_task plugin", () => {
     expect(launch.args).toContain("--prompt=Review src/");
     // The call's effort wins over the configured default; the configured model applies.
     expect(launch.args.join(" ")).toContain("--model gemini-4-hydrogen-low --effort high");
+    // Without plugin rules the user's own Antigravity settings apply unchanged.
+    expect(launch.args).not.toContain("--settings");
     expect(out.content.startsWith("All done.")).toBe(true);
     expect(out.metadata).toEqual({ status: "SUCCESS", toolCalls: 2, conversationID: "conv-123" });
     expect(h.progress).toContain("Antigravity started");
@@ -160,6 +171,42 @@ describe("agy_task plugin", () => {
     });
     // Every update of one call carries the same start time.
     expect(new Set(h.progressEvents.map((event) => event.startedAt)).size).toBe(1);
+  });
+
+  test("adds the plugin's permission rules to the user's for the run only", async () => {
+    const settingsDir = join(dir, ".gemini", "antigravity-cli");
+    mkdirSync(settingsDir, { recursive: true });
+    const userSettings = JSON.stringify({ permissions: { allow: ["command(ls)"] } });
+    writeFileSync(join(settingsDir, "settings.json"), userSettings);
+    const h = harness({ executable: FAKE, permissions: { allow: ["command(bun)"] } });
+    mkdirSync(h.sessionDir);
+    process.env.FAKE_AGY_MODE = "success";
+    process.env.FAKE_AGY_RECORD = h.record;
+    await h.setup();
+
+    await h.call({ task: "Run the tests" });
+
+    const launch = JSON.parse(readFileSync(h.record, "utf8")) as { args: string[] };
+    const value = launch.args[launch.args.indexOf("--settings") + 1] ?? "";
+    expect(JSON.parse(value)).toEqual({
+      permissions: { allow: ["command(ls)", "command(bun)"] },
+    });
+    expect(readFileSync(join(settingsDir, "settings.json"), "utf8")).toBe(userSettings);
+  });
+
+  test("resumes a run that a denied action stopped and reports the denial", async () => {
+    const h = harness({ executable: FAKE });
+    mkdirSync(h.sessionDir);
+    process.env.FAKE_AGY_MODE = "deny-then-report";
+    process.env.FAKE_AGY_RECORD = h.record;
+    await h.setup();
+
+    const out = await h.call({ task: "Check the headers of example.com" });
+
+    expect(out.content.startsWith("Could not fetch the headers")).toBe(true);
+    expect(out.content).toContain("- command(curl -sSI https://example.com)");
+    expect(out.metadata).toEqual({ status: "SUCCESS", toolCalls: 2, conversationID: "conv-123" });
+    expect(h.progress).toContain("Antigravity: action denied, resuming (1/2)");
   });
 
   test("does not start agy when permission is denied", async () => {

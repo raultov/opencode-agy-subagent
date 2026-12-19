@@ -7,16 +7,18 @@
  * task, which is the use Google's Antigravity terms permit.
  */
 import { define, type Plugin } from "@opencode/plugin/promise/plugin";
-import { runAgy } from "./agy.js";
 import { formatResult } from "./format.js";
 import { parseTaskInput, TASK_INPUT_SCHEMA } from "./input.js";
+import { runSettings } from "./permissions.js";
 import { progressMetadata } from "./progress.js";
 import { Semaphore } from "./semaphore.js";
 import { settingsFrom } from "./settings.js";
+import { runTask } from "./task.js";
 
 export { buildArgs, parseLine, type RunRequest, type RunResult, runAgy } from "./agy.js";
 export { formatDuration, formatResult, truncateMiddle } from "./format.js";
 export { MAX_TASK_CHARS, parseTaskInput, TASK_INPUT_SCHEMA, type TaskInput } from "./input.js";
+export { type PermissionRules, runSettings } from "./permissions.js";
 export { Semaphore } from "./semaphore.js";
 export {
   type AgySettings,
@@ -25,6 +27,7 @@ export {
   type Effort,
   settingsFrom,
 } from "./settings.js";
+export { resumePrompt, runTask, type TaskRequest, type TaskResult } from "./task.js";
 
 export const TOOL_NAME = "agy_task";
 
@@ -35,7 +38,9 @@ export const TOOL_DESCRIPTION = [
   "Delegate one complete, self-contained task to Antigravity (Google's coding agent) by running the",
   "official Antigravity CLI in headless mode in this session's directory. Antigravity works on its",
   "own with its own tools: it can read and edit files and run commands, within its own permission",
-  "settings, and returns its final answer.",
+  "settings, and returns its final answer. Nobody can approve actions during a run: what those",
+  "settings do not allow (often commands that need network access) is denied and listed in the",
+  "report, so you can do it yourself.",
   "",
   "Use it for whole tasks worth handing off: investigating a question across the repository,",
   "implementing a well-scoped change, or reviewing code when a second agent's view helps.",
@@ -87,7 +92,9 @@ export function createAgySubagent(): Plugin {
             try {
               const model = input.model ?? settings.model;
               const effort = input.effort ?? settings.effort;
-              const result = await runAgy({
+              // Read on every call: the user's Antigravity rules may change between calls.
+              const extra = runSettings(settings.permissions);
+              const result = await runTask({
                 command: [settings.executable],
                 cwd: directory,
                 task: input.task,
@@ -96,14 +103,20 @@ export function createAgySubagent(): Plugin {
                 ...(input.conversationID === undefined
                   ? {}
                   : { conversationID: input.conversationID }),
+                ...(extra.settings === undefined ? {} : { settings: extra.settings }),
                 timeoutMinutes: settings.timeoutMinutes,
+                resumesAfterDenial: settings.resumesAfterDenial,
                 signal: toolCtx.signal,
                 onProgress: (title) => {
                   void toolCtx.progress(progressMetadata(title, startedAt)).catch(() => undefined);
                 },
               });
               return {
-                content: formatResult(result, settings.maxOutputChars),
+                content: formatResult(
+                  result,
+                  settings.maxOutputChars,
+                  extra.warning === undefined ? [] : [extra.warning],
+                ),
                 metadata: {
                   status: result.status,
                   toolCalls: result.toolCalls,

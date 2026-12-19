@@ -1,4 +1,4 @@
-import type { RunResult } from "./agy.js";
+import type { TaskResult } from "./task.js";
 
 export function formatDuration(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
@@ -17,7 +17,11 @@ export function truncateMiddle(text: string, maxChars: number): string {
 }
 
 /** The tool result the calling model reads: Antigravity's answer, then a short report of the run. */
-export function formatResult(result: RunResult, maxChars: number): string {
+export function formatResult(
+  result: TaskResult,
+  maxChars: number,
+  warnings: readonly string[] = [],
+): string {
   const succeeded = result.status === "SUCCESS";
   const answer = result.response.trim();
   const lines: string[] = [];
@@ -36,7 +40,8 @@ export function formatResult(result: RunResult, maxChars: number): string {
 
   if (!succeeded) {
     lines.push(`Error: ${result.error ?? "the run did not succeed"}`);
-    if (answer === "" && result.stderrTail !== "") {
+    // A denial is listed below; the CLI's own lines about it add nothing.
+    if (answer === "" && result.stderrTail !== "" && result.deniedActions.length === 0) {
       lines.push(`CLI output (last lines):\n${result.stderrTail.split("\n").slice(-8).join("\n")}`);
     }
   }
@@ -45,13 +50,26 @@ export function formatResult(result: RunResult, maxChars: number): string {
       `Conversation: ${result.conversationID} (pass it as conversation_id to follow up on this task)`,
     );
   }
+  if (result.resumes > 0) {
+    lines.push(
+      `A denied action stopped the run; the plugin resumed it ${result.resumes} ` +
+        `time${result.resumes === 1 ? "" : "s"} so Antigravity could carry on without it.`,
+    );
+  }
+  if (result.deniedActions.length > 0) {
+    lines.push(
+      "Denied in headless mode, so not done (do them yourself, or the user can allow them for " +
+        "agy_task runs with the plugin's `permissions` option):",
+      ...result.deniedActions.map((action) => `- ${action}`),
+    );
+  }
   if (result.notices.length > 0) {
     lines.push(
-      "Actions Antigravity skipped for lack of approval (allow them in " +
-        "~/.gemini/antigravity-cli/settings.json, or do them yourself):",
+      "Permission notices from the CLI:",
       ...result.notices.map((notice) => `- ${notice}`),
     );
   }
+  for (const warning of warnings) lines.push(`Warning: ${warning}`);
   if (result.toolErrors.length > 0) {
     lines.push("Tool errors during the run:", ...result.toolErrors.map((error) => `- ${error}`));
   }

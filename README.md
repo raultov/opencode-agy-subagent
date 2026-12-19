@@ -61,7 +61,7 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 {
   "plugins": [
     {
-      "package": "@raultov/opencode-agy-subagent@0.2.0",
+      "package": "@raultov/opencode-agy-subagent@0.3.0",
       "options": { "timeoutMinutes": 30 }
     }
   ],
@@ -82,6 +82,8 @@ Before each run the tool asks for the `agy` permission with the session director
 | `timeoutMinutes` | `30` | Limit per run, passed to `agy --print-timeout` |
 | `maxConcurrent` | `2` | Runs at the same time; further calls wait |
 | `maxOutputChars` | `60000` | Longest result returned; longer answers keep their start and end |
+| `permissions` | none | `allow`, `ask` and `deny` rule lists for `agy_task` runs only (see [Permissions](#permissions)) |
+| `resumesAfterDenial` | `2` | Times a run that a denied action stopped is resumed; `0` returns it as it is |
 
 ## Tool input
 
@@ -93,25 +95,54 @@ Before each run the tool asks for the `agy` permission with the session director
 | `conversation_id` | no | Continue an earlier run on the same task |
 
 The result is Antigravity's answer followed by a short report: status, duration, tool calls,
-model, tokens, the conversation id to follow up with, actions it skipped for lack of approval
-(see `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`) and tool errors.
+model, tokens, the conversation id to follow up with, the actions headless mode denied, the CLI's
+permission notices and tool errors.
+
+Stopping the opencode call stops the run (SIGTERM, then SIGKILL, to the CLI's process group on
+Linux and macOS).
+
+## Permissions
 
 What Antigravity may do without asking depends on the CLI's
-[headless permissions](https://antigravity.google/docs/cli/headless#permissions-in-headless-mode):
-since agy 1.5.7 headless runs use `auto` mode where available, which lets workspace edits and
-safe commands run and soft-denies risky ones. The plugin never passes
+[headless permissions](https://antigravity.google/docs/cli/headless#permissions-in-headless-mode).
+Since agy 1.5.7 headless runs use `auto` mode where available: workspace edits and commands in the
+terminal sandbox run, and commands that must leave the sandbox (network access, files outside the
+workspace) go through a safety check. Nobody can approve what that check does not clear, so it is
+denied.
+
+Since agy 1.6 a denied action **ends the run at once**: the CLI reports `SUCCESS` with an empty
+answer and lists the action in `denied_actions`. The plugin reports such a run as `DENIED`, names
+the action (for example `command(npm install)`) and, up to `resumesAfterDenial` times, resumes the
+conversation: it tells Antigravity the action stays denied and asks it to carry on without it, or
+to report what it did, what is left and what needs approval. Each resume uses the time left of
+`timeoutMinutes`.
+
+To let delegated runs do more without changing your global Antigravity settings, give the plugin
+its own rules, in the CLI's [rule syntax](https://antigravity.google/docs/permissions?tab=cli):
+
+```jsonc
+"options": {
+  "permissions": {
+    "allow": ["command(bun)", "command(cargo)", "command(git)", "read_url(*)"],
+    "deny": ["command(git push)"]
+  }
+}
+```
+
+The plugin passes them with `agy --settings`, which applies to that run only. That flag replaces
+the whole `permissions` object of `~/.gemini/antigravity-cli/settings.json`, so the plugin reads
+your rules from that file on every call and adds its own to them; it never writes the file. If the
+file cannot be read, the run goes ahead with your rules alone and the report warns about it.
+Deny rules win over allow rules, and the CLI matches some commands only in full (for example those
+with `$(…)` or `{a,b}`), so a prefix rule such as `command(curl)` does not cover every `curl`
+command. `command(*)` allows every command. The plugin never passes
 `--dangerously-skip-permissions`.
 
 On Ubuntu and other systems that restrict unprivileged user namespaces
 (`kernel.apparmor_restrict_unprivileged_userns = 1`), the CLI's terminal sandbox is unavailable
 (its log says "Terminal sandbox unavailable"), `auto` mode is off, and every shell command that is
-not in `permissions.allow` is denied. Antigravity then often answers with nothing: a denied step can
-end as `ERROR` or as `DONE` with empty output, with the denial only on stderr. The run report lists
-these denials. Either allow the commands Antigravity needs, or give the CLI the sandbox it needs
-(for example an AppArmor profile that grants `userns` to the `agy` binary).
-
-Stopping the opencode call stops the run (SIGTERM, then SIGKILL, to the CLI's process group on
-Linux and macOS).
+not allowed is denied. Either allow the commands Antigravity needs, or give the CLI the sandbox it
+needs (for example an AppArmor profile that grants `userns` to the `agy` binary).
 
 ## Development
 

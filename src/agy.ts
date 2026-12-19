@@ -27,6 +27,8 @@ export interface RunRequest {
   readonly model?: string;
   readonly effort?: Effort;
   readonly conversationID?: string;
+  /** Settings for this run only (`agy --settings`); each top-level key replaces the user's. */
+  readonly settings?: Readonly<Record<string, unknown>>;
   readonly timeoutMinutes: number;
   readonly signal: AbortSignal;
   readonly onProgress?: (title: string) => void;
@@ -37,7 +39,10 @@ export interface RunRequest {
 }
 
 export interface RunResult {
-  /** CLI terminal status (`SUCCESS`, `ERROR`, …), or `CANCELLED`/`FAILED` when no result arrived. */
+  /**
+   * CLI terminal status (`SUCCESS`, `ERROR`, …); `CANCELLED`/`FAILED` when no result arrived, and
+   * `DENIED` when the run ended without an answer because headless mode denied an action.
+   */
   readonly status: string;
   readonly response: string;
   readonly error?: string;
@@ -49,8 +54,15 @@ export interface RunResult {
   readonly toolErrors: readonly string[];
   /** Permission notices the CLI printed (actions it skipped for lack of approval). */
   readonly notices: readonly string[];
+  /** Actions headless mode denied, as `action(target)`, e.g. `command(npm install)`. */
+  readonly deniedActions: readonly string[];
   readonly exitCode: number | null;
   readonly stderrTail: string;
+}
+
+/** `--print-timeout` value: whole minutes as such, anything else in whole seconds. */
+export function printTimeout(minutes: number): string {
+  return Number.isInteger(minutes) ? `${minutes}m` : `${Math.max(1, Math.round(minutes * 60))}s`;
 }
 
 export function buildArgs(request: RunRequest): string[] {
@@ -61,11 +73,12 @@ export function buildArgs(request: RunRequest): string[] {
     "--output-format",
     "stream-json",
     "--print-timeout",
-    `${request.timeoutMinutes}m`,
+    printTimeout(request.timeoutMinutes),
   ];
   if (request.model !== undefined) args.push("--model", request.model);
   if (request.effort !== undefined) args.push("--effort", request.effort);
   if (request.conversationID !== undefined) args.push("--conversation", request.conversationID);
+  if (request.settings !== undefined) args.push("--settings", JSON.stringify(request.settings));
   return args;
 }
 
@@ -119,6 +132,23 @@ const AUTH_PROMPT_PATTERN = /authentication required|run 'agy' to log in/i;
 export const NOT_SIGNED_IN_ERROR =
   "the Antigravity CLI is not signed in: run `agy` once in a terminal and sign in, then retry";
 
+export const DENIED_ERROR =
+  "headless mode denied an action Antigravity needed, and that ended the run before it answered";
+
+const MAX_TARGET_CHARS = 200;
+
+/** What a tool step acts on: its command line, or else its first text parameter (a path, a URL). */
+function toolTarget(parameters: unknown): string | undefined {
+  const params = asObject(parameters);
+  if (!params) return undefined;
+  const value =
+    asString(params.CommandLine) ??
+    Object.values(params).find((entry): entry is string => typeof entry === "string");
+  const line = value?.replace(/\s+/g, " ").trim();
+  if (line === undefined || line === "") return undefined;
+  return line.length > MAX_TARGET_CHARS ? `${line.slice(0, MAX_TARGET_CHARS)}…` : line;
+}
+
 /** Mutable state collected while the stream is read. */
 class RunState {
   conversationID: string | undefined;
@@ -128,8 +158,16 @@ class RunState {
   toolCalls = 0;
   readonly toolErrors: string[] = [];
   readonly notices: string[] = [];
+  readonly deniedActions: string[] = [];
+  /** Targets of tool steps that finished with neither output nor error, as denied steps do. */
+  private readonly unanswered: Array<string | undefined> = [];
   stderrTail = "";
   authRequired = false;
+
+  private addDenial(action: string, target: string | undefined): void {
+    const text = target === undefined ? action : `${action}(${target})`;
+    if (!this.deniedActions.includes(text)) this.deniedActions.push(text);
+  }
 
   handleEvent(event: JsonObject, onProgress: ((title: string) => void) | undefined): void {
     const kind = asString(event.event);
@@ -141,6 +179,15 @@ class RunState {
     }
     if (kind === "result") {
       this.result = asObject(event.result);
+      // Since agy 1.6 a denied action ends the run at once, and the result lists it.
+      const denied = this.result?.denied_actions;
+      if (Array.isArray(denied)) {
+        denied.forEach((entry, index) => {
+          const item = asObject(entry);
+          const action = asString(item?.action) ?? asString(item?.display_name) ?? "action";
+          this.addDenial(action, this.unanswered[this.unanswered.length - denied.length + index]);
+        });
+      }
       return;
     }
     if (kind !== "step_update") return;
@@ -157,9 +204,17 @@ class RunState {
     if (stepType === "tool" && (state === "DONE" || state === "ERROR")) {
       this.toolCalls += 1;
       const toolName = asString(step.tool_name) ?? "tool";
-      const error = asObject(asObject(step.tool_info)?.error);
+      const info = asObject(step.tool_info);
+      const error = asObject(info?.error);
       const message = asString(error?.message) ?? (state === "ERROR" ? "failed" : undefined);
       if (message !== undefined) this.toolErrors.push(`${toolName}: ${firstLine(message)}`);
+      const target = toolTarget(info?.parameters);
+      // agy 1.5 reported a denial as a failed step with a PERMISSION error.
+      if (asString(error?.type) === "PERMISSION") {
+        this.addDenial(toolName === "run_command" ? "command" : toolName, target);
+      } else if (message === undefined && info?.output === undefined) {
+        this.unanswered.push(target);
+      }
       onProgress?.(`Antigravity: ${toolName} (${this.toolCalls} tool calls)`);
       return;
     }
@@ -269,6 +324,7 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
     toolCalls: state.toolCalls,
     toolErrors: state.toolErrors,
     notices: state.notices,
+    deniedActions: state.deniedActions,
     exitCode,
     stderrTail: state.stderrTail.trim(),
     ...(state.conversationID === undefined ? {} : { conversationID: state.conversationID }),
@@ -305,11 +361,15 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
   const conversationID = asString(result.conversation_id) ?? state.conversationID;
   const durationSeconds = asNumber(result.duration_seconds);
   const usage = parseUsage(result.usage);
-  const error = asString(result.error);
+  const status = asString(result.status) ?? "UNKNOWN";
+  const response = asString(result.response) ?? state.streamedText;
+  // The CLI calls such a run a success, with an empty answer.
+  const denied = status === "SUCCESS" && response.trim() === "" && state.deniedActions.length > 0;
+  const error = denied ? DENIED_ERROR : asString(result.error);
   return {
     ...base,
-    status: asString(result.status) ?? "UNKNOWN",
-    response: asString(result.response) ?? state.streamedText,
+    status: denied ? "DENIED" : status,
+    response,
     ...(error === undefined || error === "" ? {} : { error }),
     ...(conversationID === undefined || conversationID === "" ? {} : { conversationID }),
     ...(durationSeconds === undefined ? {} : { durationSeconds }),

@@ -50,6 +50,8 @@ describe("settingsFrom", () => {
         timeoutMinutes: 10,
         maxConcurrent: 1,
         maxOutputChars: 1_000,
+        permissions: { allow: ["command(bun)"] },
+        resumesAfterDenial: 0,
       }),
     ).toEqual({
       executable: "/opt/agy",
@@ -58,6 +60,8 @@ describe("settingsFrom", () => {
       timeoutMinutes: 10,
       maxConcurrent: 1,
       maxOutputChars: 1_000,
+      permissions: { allow: ["command(bun)"] },
+      resumesAfterDenial: 0,
     });
   });
 
@@ -66,5 +70,11 @@ describe("settingsFrom", () => {
     expect(() => settingsFrom({ effort: "huge" })).toThrow('option "effort"');
     expect(() => settingsFrom({ timeoutMinutes: 0 })).toThrow('option "timeoutMinutes"');
     expect(() => settingsFrom({ maxConcurrent: 1.5 })).toThrow('option "maxConcurrent"');
+    expect(() => settingsFrom({ resumesAfterDenial: -1 })).toThrow(
+      'option "resumesAfterDenial" must be a non-negative integer',
+    );
+    expect(() => settingsFrom({ permissions: { allow: "command(git)" } })).toThrow(
+      'option "permissions"',
+    );
   });
 });

@@ -2,7 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildArgs, NOT_SIGNED_IN_ERROR, parseLine, type RunRequest, runAgy } from "../src/agy.js";
+import {
+  buildArgs,
+  DENIED_ERROR,
+  NOT_SIGNED_IN_ERROR,
+  parseLine,
+  printTimeout,
+  type RunRequest,
+  runAgy,
+} from "../src/agy.js";
 
 const FAKE = join(import.meta.dir, "fixtures", "fake-agy.ts");
 const dirs: string[] = [];
@@ -86,6 +94,26 @@ describe("buildArgs", () => {
       "abc",
     ]);
   });
+
+  test("passes per-run settings as one JSON argument", () => {
+    const args = buildArgs({
+      command: ["agy"],
+      cwd: "/repo",
+      task: "t",
+      settings: { permissions: { allow: ["command(git)"] } },
+      timeoutMinutes: 10,
+      signal: new AbortController().signal,
+    });
+    expect(args.slice(-2)).toEqual(["--settings", '{"permissions":{"allow":["command(git)"]}}']);
+  });
+});
+
+describe("printTimeout", () => {
+  test("keeps whole minutes and turns the rest into whole seconds", () => {
+    expect(printTimeout(30)).toBe("30m");
+    expect(printTimeout(12.5)).toBe("750s");
+    expect(printTimeout(0.001)).toBe("1s");
+  });
 });
 
 describe("parseLine", () => {
@@ -139,14 +167,31 @@ describe("runAgy", () => {
     expect(result.toolErrors).toEqual(["run_command: exit status 2"]);
   });
 
-  test("counts a denied tool step and keeps the first line of its error", async () => {
+  test("reports a run that a failed PERMISSION step left without an answer as denied", async () => {
     const result = await runAgy(request("denied"));
-    expect(result.status).toBe("SUCCESS");
+    expect(result.status).toBe("DENIED");
+    expect(result.error).toBe(DENIED_ERROR);
     expect(result.toolCalls).toBe(1);
     expect(result.toolErrors).toEqual([
       'run_command: permission check failed for unsandboxed "for f in *.md": user denied permission to run command:',
     ]);
+    expect(result.deniedActions).toEqual(["command(for f in *.md; do head -1 $f; done)"]);
     expect(result.notices).toHaveLength(1);
+  });
+
+  test("names the command behind the denied_actions of a run the CLI stopped", async () => {
+    const result = await runAgy(request("denied-run"));
+    expect(result.status).toBe("DENIED");
+    expect(result.error).toBe(DENIED_ERROR);
+    expect(result.response).toBe("");
+    expect(result.toolCalls).toBe(2);
+    expect(result.toolErrors).toEqual([]);
+    expect(result.deniedActions).toEqual(["command(curl -sSI https://example.com)"]);
+  });
+
+  test("keeps a successful run with an answer successful and lists no denial", async () => {
+    const result = await runAgy(request("success"));
+    expect(result.deniedActions).toEqual([]);
   });
 
   test("fails with the streamed text and stderr when the CLI exits without a result", async () => {

@@ -36,13 +36,18 @@ export function parsePermissionRules(value: unknown): PermissionRules | undefine
 }
 
 /** Home directory as the CLI, a Go program, finds it: `$HOME`, or `%USERPROFILE%` on Windows. */
-function homeDirectory(): string {
+export function homeDirectory(): string {
   const fromEnv = process.platform === "win32" ? process.env.USERPROFILE : process.env.HOME;
   return fromEnv !== undefined && fromEnv !== "" ? fromEnv : homedir();
 }
 
+/** The CLI's data directory: settings, logs and conversation transcripts. */
+export function antigravityCliDir(): string {
+  return join(homeDirectory(), ".gemini", "antigravity-cli");
+}
+
 export function userSettingsPath(): string {
-  return join(homeDirectory(), ".gemini", "antigravity-cli", "settings.json");
+  return join(antigravityCliDir(), "settings.json");
 }
 
 function readUserPermissions(path: string): JsonObject {

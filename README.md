@@ -13,11 +13,13 @@ While a run is in progress, the opencode TUI shows a status line above the promp
 that called the tool and in the sessions above it:
 
 ```text
-agy_task · Antigravity: run_command (12 tool calls) · 4m 10s · no update for 1m 30s
+agy_task · Antigravity: run_command bun test --coverage (12 tool calls) · 4m 10s · no update for 1m 30s
 ```
 
-It holds the latest progress (start, tool calls, subagents), the time since the call started and,
-once a step has been quiet for 15 seconds, how long. opencode's generic renderer for plugin tools
+It holds the latest progress: the conversation id when the run starts, then each step as it starts
+with the command, path or URL it acts on, and the tool calls finished so far. It also shows the time
+since the call started and, once a step has been quiet for 15 seconds, how long. For Antigravity's
+reasoning, see [Following a run](#following-a-run). opencode's generic renderer for plugin tools
 does not display progress metadata, so the package's `./tui` part (`src/tui.tsx`, compiled by
 opencode at load) draws it.
 
@@ -61,7 +63,7 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 {
   "plugins": [
     {
-      "package": "@raultov/opencode-agy-subagent@0.3.1",
+      "package": "@raultov/opencode-agy-subagent@0.4.0",
       "options": { "timeoutMinutes": 30 }
     }
   ],
@@ -102,6 +104,47 @@ permission notices and tool errors.
 
 Stopping the opencode call stops the run (SIGTERM, then SIGKILL, to the CLI's process group on
 Linux and macOS).
+
+## Following a run
+
+The status line shows which step runs, not why. The headless stream the plugin reads carries the
+tool calls only: the turns between them arrive without text. For the reasoning and the full detail,
+the package ships `agy-follow`, which reads the transcript the CLI keeps for each conversation and
+prints it as the run goes on. Run it in a terminal:
+
+```sh
+# The most recently active conversation
+npx -y -p @raultov/opencode-agy-subagent@0.4.0 agy-follow
+# A given conversation: the id the status line shows when the run starts, or its start
+npx -y -p @raultov/opencode-agy-subagent@0.4.0 agy-follow 39712717
+```
+
+It prints what the run has done so far, then each new step, until Ctrl+C (`--once` stops at the
+current end):
+
+```text
+◆ task: Run the /update-setup routine for the setup documented in …
+· Sandbox restrictions block network calls, so the version check needs to run outside it.
+☐ plan: ✔ Check live versions | ▸ Update workstation tools | Update knot-server | Report
+▶ run_command: gh api repos/raultov/knot/releases/tags/v1.29.0 --jq .body  (Fetch knot v1.29.0 release notes)
+▶ read_file: /home/me/.gemini/config/mcp_config.json
+  ↳ exit 4
+» Done: knot updated to 1.29.0, knot-server pending a rebuild.
+```
+
+| Mark | Meaning |
+| --- | --- |
+| `◆` | The task, or a message that resumed the conversation |
+| `·` | Antigravity's summary of its reasoning for the next step |
+| `☐` | Its plan: `✔` done, `▸` in progress |
+| `▶` | A tool call: the command, path or URL, and Antigravity's own description in brackets |
+| `↳` | The exit code of a command that failed |
+| `»` | Text Antigravity wrote, such as its answer |
+
+The reasoning lines are the summaries the CLI stores, not the model's full reasoning. The
+transcript is an internal CLI file (`~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript.jsonl`),
+not a documented interface: `agy-follow` was tested with agy 1.6.1, and a later CLI version may
+change the file so that it shows less or nothing. The status line does not depend on it.
 
 ## Permissions
 
@@ -155,7 +198,7 @@ delegated runs that same access, allow every Antigravity action:
 
 ```jsonc
 {
-  "package": "@raultov/opencode-agy-subagent@0.3.1",
+  "package": "@raultov/opencode-agy-subagent@0.4.0",
   "options": {
     "permissions": {
       "allow": [

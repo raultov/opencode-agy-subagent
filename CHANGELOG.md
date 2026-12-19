@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
+### Added
+
+- `agy-follow` command (`npx -p @raultov/opencode-agy-subagent agy-follow [conversation-id]`):
+  prints what an Antigravity run is doing as it goes on, from the transcript the CLI keeps for each
+  conversation: the task, the reasoning summaries, the plan, each tool call with its command or
+  path and description, failed exit codes and the answer. The headless stream the plugin reads
+  carries no reasoning. The transcript is an internal CLI file, tested with agy 1.6.1.
+
+### Changed
+
+- The status line names each step as it starts, with the command, path or URL it acts on, so a
+  long command is visible while it runs; it used to show only the tool name once the step ended.
+  Paths under the home directory start with `~`, and long targets are clipped.
+- The first progress update names the conversation, for `agy-follow`.
+
 ## [0.3.1] - 2026-12-19
 
 ### Fixed
@@ -86,7 +103,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tool steps that end in `ERROR` (failed or denied) count as tool calls and report the first line
   of their error.
 
-[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.1.1...v0.2.0

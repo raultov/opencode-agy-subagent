@@ -10,6 +10,7 @@ import {
   printTimeout,
   type RunRequest,
   runAgy,
+  stepTitle,
 } from "../src/agy.js";
 
 const FAKE = join(import.meta.dir, "fixtures", "fake-agy.ts");
@@ -108,6 +109,27 @@ describe("buildArgs", () => {
   });
 });
 
+describe("stepTitle", () => {
+  const home = process.env.HOME;
+  afterEach(() => {
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+  });
+
+  test("shortens the home directory, clips long targets and counts tool calls", () => {
+    process.env.HOME = "/home/someone";
+    expect(stepTitle("read_file", "/home/someone/repo/README.md", 1)).toBe(
+      "Antigravity: read_file ~/repo/README.md (1 tool call)",
+    );
+    expect(stepTitle("run_command", `echo ${"x".repeat(100)}`, 3)).toBe(
+      `Antigravity: run_command echo ${"x".repeat(75)}… (3 tool calls)`,
+    );
+    expect(stepTitle("browser_subagent", undefined, 0)).toBe(
+      "Antigravity: browser_subagent (0 tool calls)",
+    );
+  });
+});
+
 describe("printTimeout", () => {
   test("keeps whole minutes and turns the rest into whole seconds", () => {
     expect(printTimeout(30)).toBe("30m");
@@ -139,8 +161,8 @@ describe("runAgy", () => {
     expect(result.usage?.totalTokens).toBe(125);
     expect(result.toolCalls).toBe(2);
     expect(result.exitCode).toBe(0);
-    expect(titles[0]).toBe("Antigravity started");
-    expect(titles).toContain("Antigravity: run_command (2 tool calls)");
+    expect(titles[0]).toBe("Antigravity started · conversation conv-123");
+    expect(titles).toContain("Antigravity: run_command ls (2 tool calls)");
 
     const launch = recorded(req.record);
     expect(launch.cwd).toBe(req.cwd);
@@ -195,6 +217,15 @@ describe("runAgy", () => {
     expect(result.deniedActions).toEqual(["command(npm install)"]);
   });
 
+  test("names a step and what it acts on as soon as it starts", async () => {
+    const titles: string[] = [];
+    await runAgy(request("denied-run", { onProgress: (title) => titles.push(title) }));
+    // The denied curl step starts after one finished tool call and never reports output.
+    expect(titles).toContain(
+      "Antigravity: run_command curl -sSI https://example.com (1 tool call)",
+    );
+  });
+
   test("keeps a successful run with an answer successful and lists no denial", async () => {
     const result = await runAgy(request("success"));
     expect(result.deniedActions).toEqual([]);
@@ -214,7 +245,7 @@ describe("runAgy", () => {
       signal: controller.signal,
       killGraceMs: 200,
       onProgress: (title) => {
-        if (title === "Antigravity started") controller.abort();
+        if (title.startsWith("Antigravity started")) controller.abort();
       },
     });
     const result = await runAgy(req);

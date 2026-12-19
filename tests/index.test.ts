@@ -162,10 +162,11 @@ describe("agy_task plugin", () => {
     expect(launch.args).not.toContain("--settings");
     expect(out.content.startsWith("All done.")).toBe(true);
     expect(out.metadata).toEqual({ status: "SUCCESS", toolCalls: 2, conversationID: "conv-123" });
-    expect(h.progress).toContain("Antigravity started");
-    const started = h.progressEvents.find((event) => event.title === "Antigravity started");
+    const startTitle = "Antigravity started · conversation conv-123";
+    expect(h.progress).toContain(startTitle);
+    const started = h.progressEvents.find((event) => event.title === startTitle);
     expect(started).toEqual({
-      title: "Antigravity started",
+      title: startTitle,
       source: "agy_task",
       startedAt: expect.any(Number),
     });

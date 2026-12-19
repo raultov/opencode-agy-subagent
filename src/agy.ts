@@ -9,6 +9,7 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { homeDirectory } from "./permissions.js";
 import type { Effort } from "./settings.js";
 
 export interface Usage {
@@ -160,6 +161,22 @@ function toolTarget(parameters: unknown): ToolTarget {
   return { target, command: commandLine !== undefined };
 }
 
+const MAX_TITLE_TARGET_CHARS = 80;
+
+/** Progress title for a tool step: the tool, what it acts on, and the tool calls finished so far. */
+export function stepTitle(toolName: string, target: string | undefined, toolCalls: number): string {
+  const home = homeDirectory();
+  const shortened =
+    target !== undefined && home !== "" && target.startsWith(home)
+      ? `~${target.slice(home.length)}`
+      : target;
+  const shown =
+    shortened === undefined
+      ? ""
+      : ` ${shortened.length > MAX_TITLE_TARGET_CHARS ? `${shortened.slice(0, MAX_TITLE_TARGET_CHARS)}…` : shortened}`;
+  return `Antigravity: ${toolName}${shown} (${toolCalls} tool call${toolCalls === 1 ? "" : "s"})`;
+}
+
 /** Removes and returns the latest step of the wanted kind. */
 function takeLatest(pool: ToolTarget[], command: boolean): ToolTarget | undefined {
   for (let index = pool.length - 1; index >= 0; index -= 1) {
@@ -198,7 +215,12 @@ class RunState {
     if (kind === "init") {
       this.conversationID ??= asString(event.conversation_id);
       this.model = asString(asObject(event.init)?.model) ?? this.model;
-      onProgress?.("Antigravity started");
+      // The id names the transcript to follow with `agy-follow` while the run goes on.
+      onProgress?.(
+        this.conversationID === undefined
+          ? "Antigravity started"
+          : `Antigravity started · conversation ${this.conversationID}`,
+      );
       return;
     }
     if (kind === "result") {
@@ -230,8 +252,11 @@ class RunState {
     const stepType = asString(step.step_type);
     const state = asString(step.state);
     const stepIndex = asNumber(step.step_index);
-    if (stepType === "tool" && state === "ACTIVE" && stepIndex !== undefined) {
-      this.unanswered.set(stepIndex, toolTarget(asObject(step.tool_info)?.parameters));
+    if (stepType === "tool" && state === "ACTIVE") {
+      // Shown when a step starts, so a long command is named while it runs.
+      const tool = toolTarget(asObject(step.tool_info)?.parameters);
+      if (stepIndex !== undefined) this.unanswered.set(stepIndex, tool);
+      onProgress?.(stepTitle(asString(step.tool_name) ?? "tool", tool.target, this.toolCalls));
     }
     if (stepType === "agent_response") {
       this.streamedText += asString(step.text_delta) ?? "";
@@ -253,7 +278,7 @@ class RunState {
       } else if (message === undefined && info?.output === undefined) {
         this.unanswered.set(stepIndex ?? this.unindexed--, tool);
       }
-      onProgress?.(`Antigravity: ${toolName} (${this.toolCalls} tool calls)`);
+      onProgress?.(stepTitle(toolName, tool.target, this.toolCalls));
       return;
     }
     if (step.subagent_info !== undefined && state === "ACTIVE") {

@@ -198,6 +198,16 @@ switch (mode) {
     });
     break;
   }
+  case "deny-then-work":
+    if (resumed) {
+      init();
+      toolStep(1);
+      answer("Listed the files instead.\n");
+      result("SUCCESS", "Listed the files instead.\n");
+    } else {
+      deniedRun();
+    }
+    break;
   case "deny-then-report":
     if (resumed) {
       init();

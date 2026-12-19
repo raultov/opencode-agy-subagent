@@ -1,4 +1,25 @@
+import type { AgyStep } from "./progress.js";
 import type { TaskResult } from "./task.js";
+
+/** Steps listed in the result the model reads; the TUI's activity panel shows every step. */
+const LISTED_STEPS = 40;
+const STEP_TARGET_CHARS = 120;
+
+const STEP_NOTES: Record<AgyStep["state"], string> = {
+  running: " (did not finish)",
+  done: "",
+  failed: " (failed)",
+  denied: " (denied)",
+};
+
+/** One step as a line: `12. run_command bun test (failed)`. */
+export function describeStep(step: AgyStep): string {
+  const target =
+    step.target === undefined
+      ? ""
+      : ` ${step.target.length > STEP_TARGET_CHARS ? `${step.target.slice(0, STEP_TARGET_CHARS)}…` : step.target}`;
+  return `${step.n}. ${step.tool}${target}${STEP_NOTES[step.state]}`;
+}
 
 export function formatDuration(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
@@ -72,6 +93,15 @@ export function formatResult(
   for (const warning of warnings) lines.push(`Warning: ${warning}`);
   if (result.toolErrors.length > 0) {
     lines.push("Tool errors during the run:", ...result.toolErrors.map((error) => `- ${error}`));
+  }
+  if (result.steps.length > 0) {
+    const listed = result.steps.slice(-LISTED_STEPS);
+    lines.push(
+      listed.length < result.steps.length
+        ? `Antigravity's steps (the last ${listed.length} of ${result.steps.length}):`
+        : "Antigravity's steps:",
+      ...listed.map(describeStep),
+    );
   }
   if (result.toolCalls > 0) {
     lines.push("Antigravity may have changed files: review the working tree before relying on it.");

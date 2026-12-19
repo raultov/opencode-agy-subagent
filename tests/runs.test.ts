@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { PROGRESS_SOURCE, parseProgress, progressMetadata } from "../src/progress.js";
+import {
+  type AgyStep,
+  PROGRESS_SOURCE,
+  PROGRESS_STEPS,
+  parseProgress,
+  progressMetadata,
+  RESULT_STEPS,
+  resultMetadata,
+} from "../src/progress.js";
 import {
   type AgyRun,
   belongsTo,
@@ -77,6 +85,47 @@ describe("progress metadata", () => {
     expect(parseProgress(null)).toBeUndefined();
     expect(parseProgress([])).toBeUndefined();
   });
+
+  test("carries the latest steps and their count, and reads back only well-formed steps", () => {
+    const steps: AgyStep[] = Array.from({ length: PROGRESS_STEPS + 5 }, (_, index) => ({
+      n: index + 1,
+      tool: "read_file",
+      target: `/repo/f${index + 1}`,
+      state: "done",
+    }));
+    const metadata = progressMetadata("Antigravity: read_file", 1, steps);
+    expect(metadata.steps).toHaveLength(PROGRESS_STEPS);
+    expect(metadata.steps?.[0]?.n).toBe(6);
+    expect(metadata.stepCount).toBe(PROGRESS_STEPS + 5);
+    expect(
+      parseProgress({
+        ...metadata,
+        steps: [
+          { n: 1, tool: "run_command", target: "ls", state: "failed" },
+          { n: 2, tool: "write_file", state: "done" },
+          { n: "3", tool: "x", state: "done" },
+          { n: 4, tool: "x", state: "exploded" },
+          "junk",
+        ],
+      })?.steps,
+    ).toEqual([
+      { n: 1, tool: "run_command", target: "ls", state: "failed" },
+      { n: 2, tool: "write_file", state: "done" },
+    ]);
+  });
+
+  test("keeps the latest steps of a finished call in its result metadata", () => {
+    const steps: AgyStep[] = Array.from({ length: RESULT_STEPS + 1 }, (_, index) => ({
+      n: index + 1,
+      tool: "grep_search",
+      state: "done",
+    }));
+    const metadata = resultMetadata({ status: "SUCCESS", toolCalls: 301, steps });
+    expect(metadata).toMatchObject({ source: PROGRESS_SOURCE, status: "SUCCESS", toolCalls: 301 });
+    expect(metadata.steps).toHaveLength(RESULT_STEPS);
+    expect(metadata.stepCount).toBe(RESULT_STEPS + 1);
+    expect("conversationID" in metadata).toBe(false);
+  });
 });
 
 describe("watchAgyRuns", () => {
@@ -84,15 +133,24 @@ describe("watchAgyRuns", () => {
     const t = tracker(10_000);
     t.progress("ses_1", "call_1", progressMetadata("Antigravity started", 4_000));
     t.advance(5_000);
-    t.progress("ses_1", "call_1", progressMetadata("Antigravity: Edit (1 tool call)", 4_000));
+    const step: AgyStep = { n: 1, tool: "Edit", target: "/repo/a.ts", state: "done" };
+    t.progress(
+      "ses_1",
+      "call_1",
+      progressMetadata("Antigravity: Edit (1 tool call)", 4_000, [step]),
+    );
+    // An update without steps keeps the ones already known.
+    t.progress("ses_1", "call_1", progressMetadata("Antigravity: running subagents", 4_000));
 
     expect(t.latest()).toEqual([
       {
         sessionID: "ses_1",
         callID: "call_1",
-        title: "Antigravity: Edit (1 tool call)",
+        title: "Antigravity: running subagents",
         startedAt: 4_000,
         updatedAt: 15_000,
+        steps: [step],
+        stepCount: 1,
       },
     ]);
   });
@@ -197,6 +255,8 @@ describe("describeRun", () => {
     title: "Antigravity: run_command (3 tool calls)",
     startedAt: 0,
     updatedAt: 60_000,
+    steps: [],
+    stepCount: 0,
   };
 
   test("shows the latest progress and the elapsed time", () => {

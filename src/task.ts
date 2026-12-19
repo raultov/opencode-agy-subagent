@@ -3,7 +3,8 @@
  * without an answer. The task then resumes the conversation, tells Antigravity the action stays
  * denied, and lets it carry on without it or report what is left.
  */
-import { type RunRequest, type RunResult, runAgy } from "./agy.js";
+import { type ProgressListener, type RunRequest, type RunResult, runAgy } from "./agy.js";
+import type { AgyStep } from "./progress.js";
 
 export interface TaskRequest extends RunRequest {
   /** Resumes allowed after a denied action ended a run; 0 returns the denied run as it is. */
@@ -32,7 +33,16 @@ export function resumePrompt(denied: readonly string[]): string {
   ].join("\n");
 }
 
-function merge(runs: readonly [RunResult, ...RunResult[]], elapsedSeconds: number): TaskResult {
+/** Numbers a resumed run's steps after those of the runs before it. */
+function continueSteps(earlier: readonly AgyStep[], steps: readonly AgyStep[]): AgyStep[] {
+  return [...earlier, ...steps.map((step) => ({ ...step, n: step.n + earlier.length }))];
+}
+
+function merge(
+  runs: readonly [RunResult, ...RunResult[]],
+  steps: readonly AgyStep[],
+  elapsedSeconds: number,
+): TaskResult {
   const first = runs[0];
   const last = runs[runs.length - 1] ?? first;
   if (runs.length === 1) return { ...last, resumes: 0 };
@@ -52,14 +62,24 @@ function merge(runs: readonly [RunResult, ...RunResult[]], elapsedSeconds: numbe
     toolErrors: runs.flatMap((run) => run.toolErrors),
     notices: unique(runs.flatMap((run) => run.notices)),
     deniedActions: unique(runs.flatMap((run) => run.deniedActions)),
+    steps,
     resumes: runs.length - 1,
   };
 }
 
 export async function runTask(request: TaskRequest): Promise<TaskResult> {
   const startedAt = Date.now();
-  let last = await runAgy(request);
+  // Steps of the runs before the current one, so the history goes on across resumes.
+  let earlier: readonly AgyStep[] = [];
+  const listener = request.onProgress;
+  const onProgress: ProgressListener | undefined =
+    listener === undefined
+      ? undefined
+      : (title, steps) =>
+          listener(title, steps === undefined ? undefined : continueSteps(earlier, steps));
+  let last = await runAgy({ ...request, ...(onProgress === undefined ? {} : { onProgress }) });
   const runs: [RunResult, ...RunResult[]] = [last];
+  earlier = continueSteps(earlier, last.steps);
   while (
     last.status === "DENIED" &&
     last.conversationID !== undefined &&
@@ -68,16 +88,19 @@ export async function runTask(request: TaskRequest): Promise<TaskResult> {
   ) {
     const minutesLeft = request.timeoutMinutes - (Date.now() - startedAt) / 60_000;
     if (minutesLeft < MIN_RESUME_MINUTES) break;
-    request.onProgress?.(
+    listener?.(
       `Antigravity: action denied, resuming (${runs.length}/${request.resumesAfterDenial})`,
+      earlier,
     );
     last = await runAgy({
       ...request,
+      ...(onProgress === undefined ? {} : { onProgress }),
       task: resumePrompt(last.deniedActions),
       conversationID: last.conversationID,
       timeoutMinutes: minutesLeft,
     });
     runs.push(last);
+    earlier = continueSteps(earlier, last.steps);
   }
-  return merge(runs, (Date.now() - startedAt) / 1_000);
+  return merge(runs, earlier, (Date.now() - startedAt) / 1_000);
 }

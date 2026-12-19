@@ -20,6 +20,7 @@ function result(overrides: Partial<TaskResult> = {}): TaskResult {
     toolErrors: [],
     notices: [],
     deniedActions: [],
+    steps: [],
     exitCode: 0,
     stderrTail: "",
     resumes: 0,
@@ -106,6 +107,37 @@ describe("formatResult", () => {
     );
     expect(out).toContain("Error: denied");
     expect(out).not.toContain("CLI output");
+  });
+
+  test("lists Antigravity's steps, the latest 40 of a long run", () => {
+    const out = formatResult(
+      result({
+        steps: [
+          { n: 1, tool: "read_file", target: "/repo/README.md", state: "done" },
+          { n: 2, tool: "run_command", target: "bun test", state: "failed" },
+          { n: 3, tool: "run_command", target: "npm publish", state: "denied" },
+          { n: 4, tool: "write_file", state: "running" },
+        ],
+      }),
+      10_000,
+    );
+    expect(out).toContain(
+      [
+        "Antigravity's steps:",
+        "1. read_file /repo/README.md",
+        "2. run_command bun test (failed)",
+        "3. run_command npm publish (denied)",
+        "4. write_file (did not finish)",
+      ].join("\n"),
+    );
+    const long = Array.from({ length: 45 }, (_, index) => ({
+      n: index + 1,
+      tool: "read_file",
+      state: "done" as const,
+    }));
+    const listed = formatResult(result({ steps: long }), 10_000);
+    expect(listed).toContain("Antigravity's steps (the last 40 of 45):\n6. read_file");
+    expect(listed).not.toContain("\n5. read_file");
   });
 
   test("adds warnings", () => {

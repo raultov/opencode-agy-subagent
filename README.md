@@ -12,18 +12,45 @@ The plugin also registers an [`agy` agent](#the-agy-agent) that hands every task
 this way, so you select it with Tab or `@agy` instead of asking for the tool by name.
 
 While a run is in progress, the opencode TUI shows a status line above the prompt, in the session
-that called the tool and in the sessions above it:
+that called the tool and in the sessions above it, with Antigravity's latest steps under it:
 
 ```text
-agy_task · Antigravity: run_command bun test --coverage (12 tool calls) · 4m 10s · no update for 1m 30s
+agy_task · Antigravity: write_file ~/repo/test_calc.py (4 tool calls) · 26s
+  ✓ 2 run_command ls -la ~/repo
+  ✓ 3 edit_file ~/repo/calc.py
+  ▸ 4 write_file ~/repo/test_calc.py
+  … 1 earlier · /agy-activity shows them all
 ```
 
-It holds the latest progress: the conversation id when the run starts, then each step as it starts
-with the command, path or URL it acts on, and the tool calls finished so far. It also shows the time
-since the call started and, once a step has been quiet for 15 seconds, how long. For Antigravity's
-reasoning, see [Following a run](#following-a-run). opencode's generic renderer for plugin tools
-does not display progress metadata, so the package's `./tui` part (`src/tui.tsx`, compiled by
-opencode at load) draws it.
+The first line holds the latest progress: the conversation id when the run starts, then each step
+as it starts with the command, path or URL it acts on, and the tool calls finished so far. It also
+shows the time since the call started and, once a step has been quiet for 15 seconds, how long.
+The lines under it are the last three steps: `▸` running, `✓` done, `✗` failed, `⊘` denied.
+
+The whole history stays in the **`/agy-activity`** panel (also in the command palette as
+"Antigravity activity"; Esc closes it): every `agy_task` call of the session and of its subagent
+sessions, such as those of `@agy`, with its outcome, duration, Antigravity conversation, the first
+line of its brief, and every step it took. Running calls update live; finished ones come from the
+session's saved messages, so the history is still there after the TUI restarts:
+
+```text
+Antigravity activity · 1 agy_task call
+
+agy_task · SUCCESS · 48s · 10 steps · conversation 0398805a-0322-43ae-b71f-14148a86c69d
+  Work in the repository at ~/repo.
+  ✓ 1 read_file ~/repo/calc.py
+  ✓ 2 run_command ls -la ~/repo
+  ✓ 3 edit_file ~/repo/calc.py
+  ✓ 4 write_file ~/repo/test_calc.py
+  ✓ 5 run_command python3 -m unittest
+  …
+```
+
+The tool's result also lists the steps (the last 40), so the calling model can check them against
+the changed files, and clients without the TUI part show them too. A result keeps up to 300 steps
+for the panel. For Antigravity's reasoning, see [Following a run](#following-a-run). opencode's
+generic renderer for plugin tools does not display progress metadata, so the package's `./tui` part
+(`src/tui.tsx`, compiled by opencode at load) draws all this.
 
 ## Why a subagent and not a model provider
 
@@ -65,7 +92,7 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 {
   "plugins": [
     {
-      "package": "@raultov/opencode-agy-subagent@0.5.0",
+      "package": "@raultov/opencode-agy-subagent@0.6.0",
       "options": { "timeoutMinutes": 30 }
     }
   ],
@@ -93,7 +120,7 @@ for the orchestration while Antigravity does the work. To pin one, set `agent.mo
 
 ```jsonc
 {
-  "package": "@raultov/opencode-agy-subagent@0.5.0",
+  "package": "@raultov/opencode-agy-subagent@0.6.0",
   "options": {
     "agent": { "model": "opencode-go/deepseek-v4.1-flash" }
   }
@@ -154,16 +181,17 @@ Linux and macOS).
 
 ## Following a run
 
-The status line shows which step runs, not why. The headless stream the plugin reads carries the
-tool calls only: the turns between them arrive without text. For the reasoning and the full detail,
+The status line and the `/agy-activity` panel show which steps Antigravity took, not why. The
+headless stream the plugin reads carries the tool calls only: the turns between them arrive without
+text. For the reasoning and the full detail,
 the package ships `agy-follow`, which reads the transcript the CLI keeps for each conversation and
 prints it as the run goes on. Run it in a terminal:
 
 ```sh
 # The most recently active conversation
-npx -y -p @raultov/opencode-agy-subagent@0.5.0 agy-follow
+npx -y -p @raultov/opencode-agy-subagent@0.6.0 agy-follow
 # A given conversation: the id the status line shows when the run starts, or its start
-npx -y -p @raultov/opencode-agy-subagent@0.5.0 agy-follow 39712717
+npx -y -p @raultov/opencode-agy-subagent@0.6.0 agy-follow 39712717
 ```
 
 It prints what the run has done so far, then each new step, until Ctrl+C (`--once` stops at the
@@ -245,7 +273,7 @@ delegated runs that same access, allow every Antigravity action:
 
 ```jsonc
 {
-  "package": "@raultov/opencode-agy-subagent@0.5.0",
+  "package": "@raultov/opencode-agy-subagent@0.6.0",
   "options": {
     "permissions": {
       "allow": [

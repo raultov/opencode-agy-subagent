@@ -199,7 +199,20 @@ describe("agy_task plugin", () => {
     // Without plugin rules the user's own Antigravity settings apply unchanged.
     expect(launch.args).not.toContain("--settings");
     expect(out.content.startsWith("All done.")).toBe(true);
-    expect(out.metadata).toEqual({ status: "SUCCESS", toolCalls: 2, conversationID: "conv-123" });
+    // The result keeps the steps, for the TUI's activity panel.
+    const steps = [
+      { n: 1, tool: "run_command", target: "ls", state: "done" },
+      { n: 2, tool: "run_command", target: "ls", state: "done" },
+    ];
+    expect(out.metadata).toEqual({
+      source: "agy_task",
+      status: "SUCCESS",
+      toolCalls: 2,
+      conversationID: "conv-123",
+      steps,
+      stepCount: 2,
+    });
+    expect(out.content).toContain("Antigravity's steps:\n1. run_command ls\n2. run_command ls");
     const startTitle = "Antigravity started · conversation conv-123";
     expect(h.progress).toContain(startTitle);
     const started = h.progressEvents.find((event) => event.title === startTitle);
@@ -207,7 +220,10 @@ describe("agy_task plugin", () => {
       title: startTitle,
       source: "agy_task",
       startedAt: expect.any(Number),
+      steps: [],
+      stepCount: 0,
     });
+    expect(h.progressEvents.at(-1)).toMatchObject({ steps, stepCount: 2 });
     // Every update of one call carries the same start time.
     expect(new Set(h.progressEvents.map((event) => event.startedAt)).size).toBe(1);
   });
@@ -244,7 +260,12 @@ describe("agy_task plugin", () => {
 
     expect(out.content.startsWith("Could not fetch the headers")).toBe(true);
     expect(out.content).toContain("- command(curl -sSI https://example.com)");
-    expect(out.metadata).toEqual({ status: "SUCCESS", toolCalls: 2, conversationID: "conv-123" });
+    expect(out.metadata).toMatchObject({
+      status: "SUCCESS",
+      toolCalls: 2,
+      conversationID: "conv-123",
+      stepCount: 2,
+    });
     expect(h.progress).toContain("Antigravity: action denied, resuming (1/2)");
   });
 

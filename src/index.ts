@@ -11,7 +11,7 @@ import { type AgentEditorLike, defineAgent } from "./agent.js";
 import { formatResult } from "./format.js";
 import { parseTaskInput, TASK_INPUT_SCHEMA } from "./input.js";
 import { runSettings } from "./permissions.js";
-import { progressMetadata } from "./progress.js";
+import { progressMetadata, resultMetadata } from "./progress.js";
 import { Semaphore } from "./semaphore.js";
 import { settingsFrom } from "./settings.js";
 import { runTask } from "./task.js";
@@ -123,8 +123,10 @@ export function createAgySubagent(): Plugin {
                 timeoutMinutes: settings.timeoutMinutes,
                 resumesAfterDenial: settings.resumesAfterDenial,
                 signal: toolCtx.signal,
-                onProgress: (title) => {
-                  void toolCtx.progress(progressMetadata(title, startedAt)).catch(() => undefined);
+                onProgress: (title, steps) => {
+                  void toolCtx
+                    .progress(progressMetadata(title, startedAt, steps))
+                    .catch(() => undefined);
                 },
               });
               return {
@@ -133,13 +135,8 @@ export function createAgySubagent(): Plugin {
                   settings.maxOutputChars,
                   extra.warning === undefined ? [] : [extra.warning],
                 ),
-                metadata: {
-                  status: result.status,
-                  toolCalls: result.toolCalls,
-                  ...(result.conversationID === undefined
-                    ? {}
-                    : { conversationID: result.conversationID }),
-                },
+                // Saved with the call: the TUI's activity panel shows its steps afterwards.
+                metadata: { ...resultMetadata(result) },
               };
             } finally {
               release();

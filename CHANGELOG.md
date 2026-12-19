@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
+### Added
+
+- A visible history of what Antigravity did. Every step it takes (tool, command, path or URL, and
+  whether it ran, finished, failed or was denied) is kept for the whole task, resumes included:
+  - Under the status line above the prompt, the last three steps of each running call, with a
+    pointer to the full history. Each step used to overwrite the previous one.
+  - `/agy-activity` panel (also "Antigravity activity" in the command palette): every `agy_task`
+    call of the session and its subagent sessions (such as `@agy`'s), with outcome, duration,
+    conversation, brief and every step. Running calls update live; finished ones are rebuilt from
+    the saved messages, so the history survives TUI restarts.
+  - The tool's result lists the last 40 steps for the calling model, and its metadata keeps up to
+    300 for the panel.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added
@@ -116,7 +131,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tool steps that end in `ERROR` (failed or denied) count as tool calls and report the first line
   of their error.
 
-[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.0...v0.3.1

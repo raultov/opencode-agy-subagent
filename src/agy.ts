@@ -10,7 +10,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { homeDirectory } from "./permissions.js";
+import type { AgyStep, StepState } from "./progress.js";
 import type { Effort } from "./settings.js";
+
+/** Receives each progress title, with Antigravity's steps so far. */
+export type ProgressListener = (title: string, steps?: readonly AgyStep[]) => void;
 
 export interface Usage {
   readonly inputTokens: number;
@@ -32,7 +36,7 @@ export interface RunRequest {
   readonly settings?: Readonly<Record<string, unknown>>;
   readonly timeoutMinutes: number;
   readonly signal: AbortSignal;
-  readonly onProgress?: (title: string) => void;
+  readonly onProgress?: ProgressListener;
   /** Delay between SIGTERM and SIGKILL when a run is stopped. */
   readonly killGraceMs?: number;
   /** Extra time after `--print-timeout` before the process is killed from here. */
@@ -57,6 +61,8 @@ export interface RunResult {
   readonly notices: readonly string[];
   /** Actions headless mode denied, as `action(target)`, e.g. `command(npm install)`. */
   readonly deniedActions: readonly string[];
+  /** Antigravity's tool calls, in the order they started. */
+  readonly steps: readonly AgyStep[];
   readonly exitCode: number | null;
   readonly stderrTail: string;
 }
@@ -177,10 +183,13 @@ export function stepTitle(toolName: string, target: string | undefined, toolCall
   return `Antigravity: ${toolName}${shown} (${toolCalls} tool call${toolCalls === 1 ? "" : "s"})`;
 }
 
-/** Removes and returns the latest step of the wanted kind. */
-function takeLatest(pool: ToolTarget[], command: boolean): ToolTarget | undefined {
+/** Removes and returns the latest step of the wanted kind, with its key. */
+function takeLatest(
+  pool: Array<[number, ToolTarget]>,
+  command: boolean,
+): [number, ToolTarget] | undefined {
   for (let index = pool.length - 1; index >= 0; index -= 1) {
-    if (pool[index]?.command === command) return pool.splice(index, 1)[0];
+    if (pool[index]?.[1].command === command) return pool.splice(index, 1)[0];
   }
   return undefined;
 }
@@ -195,9 +204,13 @@ class RunState {
   readonly toolErrors: string[] = [];
   readonly notices: string[] = [];
   readonly deniedActions: string[] = [];
+  /** Antigravity's tool calls in the order they started: the history the TUI shows. */
+  readonly steps: AgyStep[] = [];
+  /** Position in `steps` of each tool step, by its key. */
+  private readonly stepPositions = new Map<number, number>();
   /**
-   * Tool steps, by step index, that have not finished or finished with neither output nor error:
-   * a denied step ends either way, and so does a successful file write.
+   * Tool steps, by key, that have not finished or finished with neither output nor error: a denied
+   * step ends either way, and so does a successful file write. The key is the step index.
    */
   private readonly unanswered = new Map<number, ToolTarget>();
   /** Key for a step without an index; such a step cannot be matched to its start. */
@@ -210,7 +223,27 @@ class RunState {
     if (!this.deniedActions.includes(text)) this.deniedActions.push(text);
   }
 
-  handleEvent(event: JsonObject, onProgress: ((title: string) => void) | undefined): void {
+  private recordStep(key: number, tool: string, target: string | undefined, state: StepState) {
+    const position = this.stepPositions.get(key);
+    const n = position === undefined ? this.steps.length + 1 : (this.steps[position]?.n ?? 0);
+    const step: AgyStep = { n, tool, ...(target === undefined ? {} : { target }), state };
+    if (position === undefined) {
+      this.stepPositions.set(key, this.steps.length);
+      this.steps.push(step);
+    } else {
+      this.steps[position] = step;
+    }
+  }
+
+  private markDenied(key: number): void {
+    const position = this.stepPositions.get(key);
+    const step = position === undefined ? undefined : this.steps[position];
+    if (position !== undefined && step !== undefined) {
+      this.steps[position] = { ...step, state: "denied" };
+    }
+  }
+
+  handleEvent(event: JsonObject, onProgress: ProgressListener | undefined): void {
     const kind = asString(event.event);
     if (kind === "init") {
       this.conversationID ??= asString(event.conversation_id);
@@ -220,6 +253,7 @@ class RunState {
         this.conversationID === undefined
           ? "Antigravity started"
           : `Antigravity started · conversation ${this.conversationID}`,
+        this.steps,
       );
       return;
     }
@@ -234,13 +268,15 @@ class RunState {
         });
         // Each denial takes the latest step of its kind, so a later file write is not mistaken
         // for a denied command.
-        const pool = [...this.unanswered.values()];
-        const targets = [...actions]
+        const pool = [...this.unanswered.entries()];
+        const taken = [...actions]
           .reverse()
-          .map((action) => takeLatest(pool, action === "command")?.target)
+          .map((action) => takeLatest(pool, action === "command"))
           .reverse();
         actions.forEach((action, index) => {
-          this.addDenial(action, targets[index]);
+          const entry = taken[index];
+          this.addDenial(action, entry?.[1].target);
+          if (entry !== undefined) this.markDenied(entry[0]);
         });
       }
       return;
@@ -254,9 +290,15 @@ class RunState {
     const stepIndex = asNumber(step.step_index);
     if (stepType === "tool" && state === "ACTIVE") {
       // Shown when a step starts, so a long command is named while it runs.
+      const toolName = asString(step.tool_name) ?? "tool";
       const tool = toolTarget(asObject(step.tool_info)?.parameters);
-      if (stepIndex !== undefined) this.unanswered.set(stepIndex, tool);
-      onProgress?.(stepTitle(asString(step.tool_name) ?? "tool", tool.target, this.toolCalls));
+      if (stepIndex !== undefined) {
+        this.unanswered.set(stepIndex, tool);
+        if (!this.stepPositions.has(stepIndex)) {
+          this.recordStep(stepIndex, toolName, tool.target, "running");
+        }
+      }
+      onProgress?.(stepTitle(toolName, tool.target, this.toolCalls), this.steps);
     }
     if (stepType === "agent_response") {
       this.streamedText += asString(step.text_delta) ?? "";
@@ -271,18 +313,26 @@ class RunState {
       const message = asString(error?.message) ?? (state === "ERROR" ? "failed" : undefined);
       if (message !== undefined) this.toolErrors.push(`${toolName}: ${firstLine(message)}`);
       const tool = toolTarget(info?.parameters);
-      if (stepIndex !== undefined) this.unanswered.delete(stepIndex);
+      const key = stepIndex ?? this.unindexed--;
+      this.unanswered.delete(key);
       // agy 1.5 reported a denial as a failed step with a PERMISSION error.
-      if (asString(error?.type) === "PERMISSION") {
+      const denied = asString(error?.type) === "PERMISSION";
+      this.recordStep(
+        key,
+        toolName,
+        tool.target,
+        denied ? "denied" : message === undefined ? "done" : "failed",
+      );
+      if (denied) {
         this.addDenial(toolName === "run_command" ? "command" : toolName, tool.target);
       } else if (message === undefined && info?.output === undefined) {
-        this.unanswered.set(stepIndex ?? this.unindexed--, tool);
+        this.unanswered.set(key, tool);
       }
-      onProgress?.(stepTitle(toolName, tool.target, this.toolCalls));
+      onProgress?.(stepTitle(toolName, tool.target, this.toolCalls), this.steps);
       return;
     }
     if (step.subagent_info !== undefined && state === "ACTIVE") {
-      onProgress?.("Antigravity: running subagents");
+      onProgress?.("Antigravity: running subagents", this.steps);
     }
   }
 
@@ -388,6 +438,7 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
     toolErrors: state.toolErrors,
     notices: state.notices,
     deniedActions: state.deniedActions,
+    steps: state.steps,
     exitCode,
     stderrTail: state.stderrTail.trim(),
     ...(state.conversationID === undefined ? {} : { conversationID: state.conversationID }),

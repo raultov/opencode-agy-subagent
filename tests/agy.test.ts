@@ -215,6 +215,45 @@ describe("runAgy", () => {
     const result = await runAgy(request("denied-after-write"));
     expect(result.status).toBe("DENIED");
     expect(result.deniedActions).toEqual(["command(npm install)"]);
+    expect(result.steps).toEqual([
+      { n: 1, tool: "run_command", target: "npm install", state: "denied" },
+      { n: 2, tool: "write_file", target: "/repo/notes.md", state: "done" },
+    ]);
+  });
+
+  test("keeps every step in the order it started, with how it ended", async () => {
+    const success = await runAgy(request("success"));
+    expect(success.steps).toEqual([
+      { n: 1, tool: "run_command", target: "ls", state: "done" },
+      { n: 2, tool: "run_command", target: "ls", state: "done" },
+    ]);
+    expect((await runAgy(request("tool-error"))).steps).toEqual([
+      { n: 1, tool: "run_command", target: "ls", state: "failed" },
+    ]);
+    expect((await runAgy(request("denied"))).steps).toEqual([
+      {
+        n: 1,
+        tool: "run_command",
+        target: "for f in *.md; do head -1 $f; done",
+        state: "denied",
+      },
+    ]);
+  });
+
+  test("passes the steps so far with each progress update", async () => {
+    const updates: Array<readonly unknown[] | undefined> = [];
+    const result = await runAgy(
+      request("denied-run", { onProgress: (_title, steps) => updates.push(steps && [...steps]) }),
+    );
+    // The denied curl step is reported as running when it starts, then as done when it ends.
+    expect(updates).toContainEqual([
+      { n: 1, tool: "run_command", target: "ls", state: "done" },
+      { n: 2, tool: "run_command", target: "curl -sSI https://example.com", state: "running" },
+    ]);
+    expect(result.steps).toEqual([
+      { n: 1, tool: "run_command", target: "ls", state: "done" },
+      { n: 2, tool: "run_command", target: "curl -sSI https://example.com", state: "denied" },
+    ]);
   });
 
   test("names a step and what it acts on as soon as it starts", async () => {

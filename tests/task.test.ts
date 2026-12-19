@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AgyStep } from "../src/progress.js";
 import { resumePrompt, runTask, type TaskRequest } from "../src/task.js";
 
 const FAKE = join(import.meta.dir, "fixtures", "fake-agy.ts");
@@ -78,6 +79,26 @@ describe("runTask", () => {
     expect(result.resumes).toBe(2);
     expect(result.toolCalls).toBe(6);
     expect(result.deniedActions).toEqual(["command(curl -sSI https://example.com)"]);
+    expect(result.steps.map((step) => step.n)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  test("numbers the steps of a resumed run after the earlier ones, in progress and result", async () => {
+    const updates: Array<readonly AgyStep[]> = [];
+    const result = await runTask(
+      request("deny-then-work", {
+        onProgress: (_title, steps) => {
+          if (steps !== undefined) updates.push([...steps]);
+        },
+      }),
+    );
+    const history: AgyStep[] = [
+      { n: 1, tool: "run_command", target: "ls", state: "done" },
+      { n: 2, tool: "run_command", target: "curl -sSI https://example.com", state: "denied" },
+      { n: 3, tool: "run_command", target: "ls", state: "done" },
+    ];
+    expect(result.status).toBe("SUCCESS");
+    expect(result.steps).toEqual(history);
+    expect(updates.at(-1)).toEqual(history);
   });
 
   test("does not resume when resumesAfterDenial is 0", async () => {

@@ -4,7 +4,7 @@
  */
 import type { Data } from "@opencode/plugin/tui/context";
 import { formatDuration } from "./format.js";
-import { parseProgress } from "./progress.js";
+import { type AgyStep, parseProgress } from "./progress.js";
 
 export interface AgyRun {
   readonly sessionID: string;
@@ -12,6 +12,10 @@ export interface AgyRun {
   readonly title: string;
   readonly startedAt: number;
   readonly updatedAt: number;
+  /** Antigravity's latest steps, as the last progress update carried them. */
+  readonly steps: readonly AgyStep[];
+  /** Steps so far, including those no longer in `steps`. */
+  readonly stepCount: number;
 }
 
 /** A run quiet for this long says so: some steps (CI watches, test suites) last many minutes. */
@@ -65,12 +69,15 @@ export function watchAgyRuns(
         progress.startedAt !== undefined
           ? Math.min(progress.startedAt, now)
           : (previous?.startedAt ?? now);
+      const steps = progress.steps ?? previous?.steps ?? [];
       runs.set(key, {
         sessionID: event.data.sessionID,
         callID: event.data.id,
         title: progress.title,
         startedAt,
         updatedAt: now,
+        steps,
+        stepCount: progress.stepCount ?? Math.max(previous?.stepCount ?? 0, steps.length),
       });
       publish();
     }),

@@ -27,6 +27,13 @@ export interface AgySettings {
   readonly permissions?: PermissionRules;
   /** Times a run that a denied action ended is resumed, so Antigravity carries on or reports. */
   readonly resumesAfterDenial: number;
+  /**
+   * Minutes without any sign of progress (no event from the CLI, no output from its commands, no
+   * new transcript step) after which a run counts as stalled and is stopped; 0 never stops it.
+   */
+  readonly stallMinutes: number;
+  /** Times a stalled run is resumed, telling Antigravity what hung, so it carries on or reports. */
+  readonly resumesAfterStall: number;
   /** The `agy` agent the plugin registers; `false` registers none. */
   readonly agent: AgentSettings | false;
 }
@@ -37,6 +44,8 @@ export const DEFAULT_SETTINGS: AgySettings = {
   maxConcurrent: 2,
   maxOutputChars: 60_000,
   resumesAfterDenial: 2,
+  stallMinutes: 10,
+  resumesAfterStall: 1,
   agent: { mode: "all" },
 };
 
@@ -111,6 +120,8 @@ export function settingsFrom(options: Record<string, unknown>): AgySettings {
       DEFAULT_SETTINGS.resumesAfterDenial,
       0,
     ),
+    stallMinutes: integer(options, "stallMinutes", DEFAULT_SETTINGS.stallMinutes, 0),
+    resumesAfterStall: integer(options, "resumesAfterStall", DEFAULT_SETTINGS.resumesAfterStall, 0),
     agent: agentSettings(options.agent),
   };
 }

@@ -6,6 +6,7 @@ import {
   findTranscript,
   followTranscript,
   formatTranscriptEntry,
+  latestActivity,
   transcriptPath,
 } from "../src/follow.js";
 
@@ -94,6 +95,24 @@ describe("findTranscript", () => {
     expect(findTranscript(brain, "aaaa")?.conversationID).toBe("aaaa-old");
     expect(findTranscript(brain, "cccc")).toBeUndefined();
     expect(findTranscript(join(brain, "missing"))).toBeUndefined();
+  });
+});
+
+describe("latestActivity", () => {
+  test("takes the latest change among the transcript and the command output files", () => {
+    const path = transcript("conv", [], 120);
+    const tasks = join(dirname(dirname(path)), "tasks");
+    mkdirSync(tasks);
+    writeFileSync(join(tasks, "task-1.log"), "");
+    writeFileSync(join(tasks, "task-2.log"), "still printing\n");
+    const now = Date.now() / 1_000;
+    utimesSync(join(tasks, "task-1.log"), now - 300, now - 300);
+    utimesSync(join(tasks, "task-2.log"), now - 5, now - 5);
+
+    expect(Math.round((latestActivity(brain, "conv") ?? 0) / 1_000)).toBe(Math.round(now - 5));
+    rmSync(tasks, { recursive: true });
+    expect(Math.round((latestActivity(brain, "conv") ?? 0) / 1_000)).toBe(Math.round(now - 120));
+    expect(latestActivity(brain, "missing")).toBeUndefined();
   });
 });
 

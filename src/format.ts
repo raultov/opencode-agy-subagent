@@ -71,10 +71,23 @@ export function formatResult(
       `Conversation: ${result.conversationID} (pass it as conversation_id to follow up on this task)`,
     );
   }
-  if (result.resumes > 0) {
+  if (result.stalls.length > 0) {
     lines.push(
-      `A denied action stopped the run; the plugin resumed it ${result.resumes} ` +
-        `time${result.resumes === 1 ? "" : "s"} so Antigravity could carry on without it.`,
+      "Stopped for making no progress (no output and no activity), together with the commands " +
+        "they were running:",
+      ...result.stalls.map((step) => `- ${step}`),
+    );
+  }
+  if (result.resumes > 0) {
+    const why =
+      result.stalls.length > 0 && result.deniedActions.length > 0
+        ? "after a denied action or a stalled step"
+        : result.stalls.length > 0
+          ? "after a stalled step"
+          : "after a denied action";
+    lines.push(
+      `The plugin resumed the conversation ${result.resumes} time${result.resumes === 1 ? "" : "s"} ` +
+        `${why}, so Antigravity could carry on without it and report.`,
     );
   }
   if (result.deniedActions.length > 0) {

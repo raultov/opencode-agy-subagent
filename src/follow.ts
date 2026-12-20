@@ -91,6 +91,35 @@ export function transcriptPath(brainDir: string, conversationID: string): string
   return join(brainDir, conversationID, ".system_generated", "logs", "transcript.jsonl");
 }
 
+function modified(path: string): number | undefined {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Latest change (epoch ms) to what the CLI writes for a conversation while it works: the output
+ * file of each command (`tasks/task-<n>.log`, foreground or background) and the transcript. A
+ * command that keeps printing shows the run is alive while the stream itself is quiet.
+ */
+export function latestActivity(brainDir: string, conversationID: string): number | undefined {
+  const root = join(brainDir, conversationID, ".system_generated");
+  let latest = modified(transcriptPath(brainDir, conversationID));
+  let names: string[];
+  try {
+    names = readdirSync(join(root, "tasks"));
+  } catch {
+    return latest;
+  }
+  for (const name of names) {
+    const time = modified(join(root, "tasks", name));
+    if (time !== undefined && (latest === undefined || time > latest)) latest = time;
+  }
+  return latest;
+}
+
 /**
  * The transcript of the conversation whose id starts with `conversation`, or of the most recently
  * active conversation when none is given.

@@ -52,9 +52,13 @@ describe("settingsFrom", () => {
         maxOutputChars: 1_000,
         permissions: { allow: ["command(bun)"] },
         resumesAfterDenial: 0,
+        stallMinutes: 0,
+        resumesAfterStall: 3,
         agent: { model: "opencode-go/deepseek-v4.1-flash", mode: "subagent" },
       }),
     ).toEqual({
+      stallMinutes: 0,
+      resumesAfterStall: 3,
       executable: "/opt/agy",
       model: "gemini-4-hydrogen-high",
       effort: "xhigh",
@@ -88,6 +92,8 @@ describe("settingsFrom", () => {
     expect(() => settingsFrom({ resumesAfterDenial: -1 })).toThrow(
       'option "resumesAfterDenial" must be a non-negative integer',
     );
+    expect(() => settingsFrom({ stallMinutes: 2.5 })).toThrow('option "stallMinutes"');
+    expect(() => settingsFrom({ resumesAfterStall: -1 })).toThrow('option "resumesAfterStall"');
     expect(() => settingsFrom({ permissions: { allow: "command(git)" } })).toThrow(
       'option "permissions"',
     );

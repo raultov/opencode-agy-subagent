@@ -6,11 +6,13 @@
  * The tool never acts as a model backend for opencode's own loop: each call hands over a whole
  * task, which is the use Google's Antigravity terms permit.
  */
+import { join } from "node:path";
 import { define, type Plugin } from "@opencode/plugin/promise/plugin";
 import { type AgentEditorLike, defineAgent } from "./agent.js";
+import { latestActivity } from "./follow.js";
 import { formatResult } from "./format.js";
 import { parseTaskInput, TASK_INPUT_SCHEMA } from "./input.js";
-import { runSettings } from "./permissions.js";
+import { antigravityCliDir, runSettings } from "./permissions.js";
 import { progressMetadata, resultMetadata } from "./progress.js";
 import { Semaphore } from "./semaphore.js";
 import { settingsFrom } from "./settings.js";
@@ -36,7 +38,7 @@ export {
   type Effort,
   settingsFrom,
 } from "./settings.js";
-export { resumePrompt, runTask, type TaskRequest, type TaskResult } from "./task.js";
+export { resumePrompt, runTask, stallPrompt, type TaskRequest, type TaskResult } from "./task.js";
 
 export const TOOL_NAME = "agy_task";
 
@@ -49,7 +51,8 @@ export const TOOL_DESCRIPTION = [
   "own with its own tools: it can read and edit files and run commands, within its own permission",
   "settings, and returns its final answer. Nobody can approve actions during a run: what those",
   "settings do not allow (often commands that need network access) is denied and listed in the",
-  "report, so you can do it yourself.",
+  "report, so you can do it yourself. A run that makes no progress for a while (typically a command",
+  "that hangs) is stopped and resumed once; the report names the step that hung.",
   "",
   "Use it for whole tasks worth handing off: investigating a question across the repository,",
   "implementing a well-scoped change, or reviewing code when a second agent's view helps.",
@@ -68,6 +71,8 @@ export function createAgySubagent(): Plugin {
     setup: async (ctx) => {
       const settings = settingsFrom((ctx.options ?? {}) as Record<string, unknown>);
       const slots = new Semaphore(settings.maxConcurrent);
+      // Where the CLI writes command output and transcripts: a stalled run shows no change there.
+      const brainDir = join(antigravityCliDir(), "brain");
 
       const agent = settings.agent;
       if (agent !== false) {
@@ -122,6 +127,9 @@ export function createAgySubagent(): Plugin {
                 ...(extra.settings === undefined ? {} : { settings: extra.settings }),
                 timeoutMinutes: settings.timeoutMinutes,
                 resumesAfterDenial: settings.resumesAfterDenial,
+                stallMs: settings.stallMinutes * 60_000,
+                resumesAfterStall: settings.resumesAfterStall,
+                activity: (conversationID) => latestActivity(brainDir, conversationID),
                 signal: toolCtx.signal,
                 onProgress: (title, steps) => {
                   void toolCtx

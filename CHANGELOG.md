@@ -7,6 +7,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+### Added
+
+- Stall watchdog. Antigravity can wait silently on a command that never finishes (seen with agy
+  1.6.1: a remote `opencode run` over `ssh` hung for 12 minutes until the run hit its 30-minute
+  limit, and no message reaches Antigravity mid-run). When neither the CLI's events nor the files it
+  writes for the conversation (each command's output, the transcript) change for `stallMinutes`
+  (default 10, `0` never), the plugin stops the run and resumes the conversation, up to
+  `resumesAfterStall` times (default 1), telling Antigravity which step hung so it carries on
+  without it and reports. A run that stalls again comes back as `STALLED`, with the step that hung.
+- The report lists the steps stopped for making no progress; the `agy` agent's prompt tells the
+  orchestrating model to tell the user what hung instead of sending the same brief again.
+
+### Fixed
+
+- Stopping a run (cancelled, timed out, stalled, not signed in) also ends the commands the CLI
+  started. They run in process groups of their own, so a hung command could outlive the CLI; the
+  plugin now ends every process below it (`taskkill /T` on Windows).
+
 ## [0.6.0] - 2026-12-19
 
 ### Added
@@ -131,7 +151,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tool steps that end in `ERROR` (failed or denied) count as tool calls and report the first line
   of their error.
 
-[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.3.1...v0.4.0

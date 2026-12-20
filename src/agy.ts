@@ -7,8 +7,9 @@
  * Antigravity terms allow (calling the harness as a tool or subagent from another harness), as
  * opposed to driving it as a model backend.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
+import { formatDuration } from "./format.js";
 import { homeDirectory } from "./permissions.js";
 import type { AgyStep, StepState } from "./progress.js";
 import type { Effort } from "./settings.js";
@@ -39,16 +40,26 @@ export interface RunRequest {
   readonly onProgress?: ProgressListener;
   /** Delay between SIGTERM and SIGKILL when a run is stopped. */
   readonly killGraceMs?: number;
+  /** Time without any sign of progress after which the run is stopped as stalled; 0 or unset never. */
+  readonly stallMs?: number;
+  /**
+   * Latest change (epoch ms) to the files the CLI writes for a conversation while it works: command
+   * output and transcript. A command that prints keeps a run alive though the stream is quiet.
+   */
+  readonly activity?: (conversationID: string) => number | undefined;
   /** Extra time after `--print-timeout` before the process is killed from here. */
   readonly backstopGraceMs?: number;
 }
 
 export interface RunResult {
   /**
-   * CLI terminal status (`SUCCESS`, `ERROR`, …); `CANCELLED`/`FAILED` when no result arrived, and
-   * `DENIED` when the run ended without an answer because headless mode denied an action.
+   * CLI terminal status (`SUCCESS`, `ERROR`, …); `CANCELLED`/`FAILED` when no result arrived,
+   * `DENIED` when the run ended without an answer because headless mode denied an action, and
+   * `STALLED` when it was stopped after making no progress.
    */
   readonly status: string;
+  /** The step that was running when a stalled run was stopped, as `tool target`. */
+  readonly stalledStep?: string;
   readonly response: string;
   readonly error?: string;
   readonly conversationID?: string;
@@ -235,6 +246,14 @@ class RunState {
     }
   }
 
+  /** The latest step still running, or else the latest step, as `tool target`. */
+  lastOpenStep(): string | undefined {
+    const running = this.steps.filter((entry) => entry.state === "running");
+    const step = running.at(-1) ?? this.steps.at(-1);
+    if (step === undefined) return undefined;
+    return step.target === undefined ? step.tool : `${step.tool} ${step.target}`;
+  }
+
   private markDenied(key: number): void {
     const position = this.stepPositions.get(key);
     const step = position === undefined ? undefined : this.steps[position];
@@ -363,19 +382,59 @@ export function parseLine(line: string): JsonObject | undefined {
   }
 }
 
+/**
+ * Every process below `pid`. The CLI runs commands in terminals of their own process group, so
+ * signalling its group alone can leave a hung command running after the CLI is gone.
+ */
+export function descendants(pid: number): number[] {
+  const listing = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
+  if (listing.status !== 0 || typeof listing.stdout !== "string") return [];
+  const children = new Map<number, number[]>();
+  for (const line of listing.stdout.split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child === undefined || parent === undefined || Number.isNaN(child)) continue;
+    children.set(parent, [...(children.get(parent) ?? []), child]);
+  }
+  const found: number[] = [];
+  const queue = [pid];
+  for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
+    for (const child of children.get(current) ?? []) {
+      if (child === pid || found.includes(child)) continue;
+      found.push(child);
+      queue.push(child);
+    }
+  }
+  return found;
+}
+
 function stopProcess(child: ChildProcess, killGraceMs: number): void {
-  const signalGroup = (signal: NodeJS.Signals): void => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    try {
-      // The child leads its own process group on POSIX, so tools it started stop with it.
-      if (process.platform !== "win32" && child.pid !== undefined) process.kill(-child.pid, signal);
-      else child.kill(signal);
-    } catch {
-      child.kill(signal);
+  if (process.platform === "win32") {
+    // `/T` ends the whole tree; on Windows there is no process group to signal.
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+    }
+    return;
+  }
+  // Listed before any signal: once the CLI exits, its commands are no longer below it.
+  const tree = child.pid === undefined ? [] : descendants(child.pid);
+  const signalAll = (signal: NodeJS.Signals): void => {
+    if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) {
+      try {
+        process.kill(-child.pid, signal);
+      } catch {
+        child.kill(signal);
+      }
+    }
+    for (const pid of tree) {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // Already gone.
+      }
     }
   };
-  signalGroup("SIGTERM");
-  const timer = setTimeout(() => signalGroup("SIGKILL"), killGraceMs);
+  signalAll("SIGTERM");
+  const timer = setTimeout(() => signalAll("SIGKILL"), killGraceMs);
   timer.unref();
 }
 
@@ -384,7 +443,7 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
   if (executable === undefined) throw new Error("no Antigravity CLI executable configured");
   const state = new RunState();
   const killGraceMs = request.killGraceMs ?? 5_000;
-  let stopReason: "cancelled" | "timeout" | "auth" | undefined;
+  let stopReason: "cancelled" | "timeout" | "auth" | "stalled" | undefined;
   let spawnError: Error | undefined;
 
   const child = spawn(executable, buildArgs(request), {
@@ -394,8 +453,9 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
     windowsHide: true,
   });
 
-  const stop = (reason: "cancelled" | "timeout" | "auth"): void => {
-    stopReason ??= reason;
+  const stop = (reason: "cancelled" | "timeout" | "auth" | "stalled"): void => {
+    if (stopReason !== undefined) return;
+    stopReason = reason;
     stopProcess(child, killGraceMs);
   };
   const onAbort = (): void => stop("cancelled");
@@ -407,8 +467,29 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
   const backstop = setTimeout(() => stop("timeout"), backstopMs);
   backstop.unref();
 
+  // A run counts as stalled when neither the CLI nor its commands show any sign of life: Antigravity
+  // can sit waiting on a command that hangs without output, and no message reaches it mid-turn.
+  let lastSign = Date.now();
+  const stallMs = request.stallMs ?? 0;
+  const watchdog =
+    stallMs > 0
+      ? setInterval(
+          () => {
+            const files =
+              state.conversationID === undefined
+                ? undefined
+                : request.activity?.(state.conversationID);
+            const quiet = Date.now() - Math.max(lastSign, files ?? 0);
+            if (quiet >= stallMs) stop("stalled");
+          },
+          Math.min(15_000, Math.max(20, stallMs / 4)),
+        )
+      : undefined;
+  watchdog?.unref();
+
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => {
+    lastSign = Date.now();
     if (state.handleStderr(chunk)) stop("auth");
   });
 
@@ -425,12 +506,14 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
     // A process that failed to start never closes its stdout; end the read loop instead.
     child.once("error", () => lines.close());
     for await (const line of lines) {
+      lastSign = Date.now();
       const event = parseLine(line);
       if (event) state.handleEvent(event, request.onProgress);
     }
   }
   const exitCode = await exited;
   clearTimeout(backstop);
+  if (watchdog !== undefined) clearInterval(watchdog);
   request.signal.removeEventListener("abort", onAbort);
 
   const base = {
@@ -458,6 +541,19 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
     return { ...base, status: "FAILED", response: "", error: NOT_SIGNED_IN_ERROR, stderrTail: "" };
   }
   const result = state.result;
+  if (stopReason === "stalled") {
+    const stalledStep = state.lastOpenStep();
+    return {
+      ...base,
+      status: "STALLED",
+      response: state.streamedText,
+      error:
+        `Antigravity made no progress for ${formatDuration(stallMs / 1_000)} (no event from the ` +
+        "CLI, no output from its commands), so the run was stopped" +
+        (stalledStep === undefined ? "" : ` while this step was running: ${stalledStep}`),
+      ...(stalledStep === undefined ? {} : { stalledStep }),
+    };
+  }
   if (result === undefined || stopReason !== undefined) {
     const error =
       stopReason === "cancelled"

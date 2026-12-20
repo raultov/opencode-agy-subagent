@@ -24,6 +24,7 @@ function result(overrides: Partial<TaskResult> = {}): TaskResult {
     exitCode: 0,
     stderrTail: "",
     resumes: 0,
+    stalls: [],
     ...overrides,
   };
 }
@@ -90,8 +91,33 @@ describe("formatResult", () => {
       result({ deniedActions: ["command(npm install)"], resumes: 1 }),
       10_000,
     );
-    expect(out).toContain("resumed it 1 time so Antigravity could carry on");
+    expect(out).toContain(
+      "The plugin resumed the conversation 1 time after a denied action, so Antigravity could carry on",
+    );
     expect(out).toContain("the plugin's `permissions` option):\n- command(npm install)");
+  });
+
+  test("lists the steps stopped for making no progress, and why the run was resumed", () => {
+    const out = formatResult(
+      result({ stalls: ["run_command ssh host 'opencode run'"], resumes: 1 }),
+      10_000,
+    );
+    expect(out).toContain(
+      "Stopped for making no progress (no output and no activity), together with the commands " +
+        "they were running:\n- run_command ssh host 'opencode run'",
+    );
+    expect(out).toContain("resumed the conversation 1 time after a stalled step");
+    const stalled = formatResult(
+      result({
+        status: "STALLED",
+        response: "",
+        error: "Antigravity made no progress for 10m 0s",
+        stalls: ["run_command x"],
+      }),
+      10_000,
+    );
+    expect(stalled).toContain("status STALLED");
+    expect(stalled).toContain("Error: Antigravity made no progress for 10m 0s");
   });
 
   test("leaves out the CLI's lines about a denial it already lists", () => {

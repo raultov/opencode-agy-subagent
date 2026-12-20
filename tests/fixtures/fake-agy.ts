@@ -6,6 +6,7 @@
  * Scenario and record file come from leading `--fake-mode=` / `--fake-record=` arguments, or from
  * the FAKE_AGY_MODE / FAKE_AGY_RECORD environment variables when launched as a bare executable.
  */
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
 const own = process.argv.slice(2);
@@ -174,6 +175,41 @@ switch (mode) {
     break;
   case "denied-run":
     deniedRun();
+    break;
+  case "stall":
+  case "stall-then-report": {
+    if (mode === "stall-then-report" && resumed) {
+      init();
+      answer("Report: the ssh command hung, so I skipped it.\n");
+      result("SUCCESS", "Report: the ssh command hung, so I skipped it.\n");
+      break;
+    }
+    // Like agy: the command runs in a process group of its own, and the run then waits silently.
+    init();
+    emit({
+      event: "step_update",
+      step_update: {
+        conversation_id: conversation,
+        step_index: 3,
+        state: "ACTIVE",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: { name: "run_command", parameters: { CommandLine: "ssh host 'opencode run'" } },
+      },
+    });
+    const hung = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+    if (record) writeFileSync(`${record}.hung`, String(hung.pid));
+    setInterval(() => undefined, 1_000);
+    break;
+  }
+  case "slow":
+    // Quiet on the stream for a while, then finishes.
+    init();
+    toolStep(1);
+    setTimeout(() => {
+      answer("Slow but done.\n");
+      result("SUCCESS", "Slow but done.\n");
+    }, 900);
     break;
   case "denied-after-write": {
     // A denied command that never reports DONE, then a file write that succeeds without output.

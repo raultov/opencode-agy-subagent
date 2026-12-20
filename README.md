@@ -92,7 +92,7 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 {
   "plugins": [
     {
-      "package": "@raultov/opencode-agy-subagent@0.6.0",
+      "package": "@raultov/opencode-agy-subagent@0.7.0",
       "options": { "timeoutMinutes": 30 }
     }
   ],
@@ -120,7 +120,7 @@ for the orchestration while Antigravity does the work. To pin one, set `agent.mo
 
 ```jsonc
 {
-  "package": "@raultov/opencode-agy-subagent@0.6.0",
+  "package": "@raultov/opencode-agy-subagent@0.7.0",
   "options": {
     "agent": { "model": "opencode-go/deepseek-v4.1-flash" }
   }
@@ -161,6 +161,8 @@ See also [Why a subagent and not a model provider](#why-a-subagent-and-not-a-mod
 | `maxOutputChars` | `60000` | Longest result returned; longer answers keep their start and end |
 | `permissions` | none | `allow`, `ask` and `deny` rule lists for `agy_task` runs only (see [Permissions](#permissions)) |
 | `resumesAfterDenial` | `2` | Times a run that a denied action stopped is resumed; `0` returns it as it is |
+| `stallMinutes` | `10` | Minutes without any sign of progress after which a run is stopped as stalled; `0` never stops it (see [When a run hangs](#when-a-run-hangs)) |
+| `resumesAfterStall` | `1` | Times a stalled run is resumed; `0` returns it as it is |
 | `agent` | `{ "mode": "all" }` | The [agy agent](#the-agy-agent): `model` and `mode`, or `false` for none |
 
 ## Tool input
@@ -179,6 +181,36 @@ permission notices and tool errors.
 Stopping the opencode call stops the run (SIGTERM, then SIGKILL, to the CLI's process group on
 Linux and macOS).
 
+## When a run hangs
+
+Antigravity can sit waiting on a command that never finishes and prints nothing: a remote command
+waiting for input, a process that never exits, a network call that never answers. It runs such a
+command in the foreground or as a background task and waits for it, and no message reaches it while
+a run goes on (tested with agy 1.6.1). The calling model is waiting on the tool call meanwhile, so
+without a limit nothing happens until `timeoutMinutes`, and the model only learns about it then.
+
+So the plugin watches for signs of progress: events from the CLI, and changes to the files the CLI
+writes for the conversation (each command's output under
+`~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/tasks/`, and the transcript). A
+long command that keeps printing, such as a test suite or `gh run watch`, keeps the run alive. When
+nothing changes for `stallMinutes` (10 by default), the plugin:
+
+1. Stops the run, and the commands it started. The CLI runs commands in process groups of their
+   own, so the plugin ends every process below the CLI, not only its group (on Windows,
+   `taskkill /T`).
+2. Resumes the conversation, up to `resumesAfterStall` times, telling Antigravity which step made no
+   progress, that it was stopped, and not to start it again the same way; Antigravity can then find
+   out why it hung, carry on with the rest of the task and report.
+3. If the run stalls again, returns it with status `STALLED`, the step that hung and the
+   conversation id, so the calling model knows; the `agy` agent's prompt tells it to tell you.
+
+The report lists every step stopped this way. Tested with agy 1.6.1: a task whose first step was a
+silent `sleep 900` was stopped after a minute without progress (with `stallMinutes` set that low
+for the test), the `sleep` was gone, and the resumed Antigravity did the next step and reported that
+the first one hung. If your tasks run commands that stay silent for a long time on purpose, raise
+`stallMinutes`, or set it to `0`. The transcript and output files are internal to the CLI; if a
+version stops writing them, only the CLI's events count, which still catches a run that is silent.
+
 ## Following a run
 
 The status line and the `/agy-activity` panel show which steps Antigravity took, not why. The
@@ -189,9 +221,9 @@ prints it as the run goes on. Run it in a terminal:
 
 ```sh
 # The most recently active conversation
-npx -y -p @raultov/opencode-agy-subagent@0.6.0 agy-follow
+npx -y -p @raultov/opencode-agy-subagent@0.7.0 agy-follow
 # A given conversation: the id the status line shows when the run starts, or its start
-npx -y -p @raultov/opencode-agy-subagent@0.6.0 agy-follow 39712717
+npx -y -p @raultov/opencode-agy-subagent@0.7.0 agy-follow 39712717
 ```
 
 It prints what the run has done so far, then each new step, until Ctrl+C (`--once` stops at the
@@ -273,7 +305,7 @@ delegated runs that same access, allow every Antigravity action:
 
 ```jsonc
 {
-  "package": "@raultov/opencode-agy-subagent@0.6.0",
+  "package": "@raultov/opencode-agy-subagent@0.7.0",
   "options": {
     "permissions": {
       "allow": [

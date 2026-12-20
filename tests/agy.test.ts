@@ -304,6 +304,34 @@ describe("runAgy", () => {
     expect(alive(recorded(req.record).pid)).toBe(false);
   });
 
+  test("stops a run with no sign of progress, and the command it hung on", async () => {
+    const req = request("stall", { stallMs: 300, killGraceMs: 200 });
+    const started = Date.now();
+    const result = await runAgy(req);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.status).toBe("STALLED");
+    expect(result.stalledStep).toBe("run_command ssh host 'opencode run'");
+    expect(result.error).toContain("made no progress");
+    expect(result.error).toContain("ssh host 'opencode run'");
+    expect(result.conversationID).toBe("conv-123");
+    // The hung command ran in a process group of its own, as agy's commands do.
+    const hung = Number(readFileSync(`${req.record}.hung`, "utf8"));
+    await Bun.sleep(100);
+    expect(alive(hung)).toBe(false);
+    expect(alive(recorded(req.record).pid)).toBe(false);
+  });
+
+  test("counts changes to the CLI's files as progress while the stream is quiet", async () => {
+    const quiet = await runAgy(request("slow", { stallMs: 300, killGraceMs: 200 }));
+    expect(quiet.status).toBe("STALLED");
+    const busy = await runAgy(
+      request("slow", { stallMs: 300, killGraceMs: 200, activity: () => Date.now() }),
+    );
+    expect(busy.status).toBe("SUCCESS");
+    expect(busy.response).toBe("Slow but done.\n");
+    expect((await runAgy(request("slow"))).status).toBe("SUCCESS");
+  });
+
   test("kills a CLI that outlives its timeout", async () => {
     const req = request("hang", { timeoutMinutes: 0.0005, backstopGraceMs: 50, killGraceMs: 200 });
     const result = await runAgy(req);

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgyStep } from "../src/progress.js";
-import { resumePrompt, runTask, type TaskRequest } from "../src/task.js";
+import { resumePrompt, runTask, stallPrompt, type TaskRequest } from "../src/task.js";
 
 const FAKE = join(import.meta.dir, "fixtures", "fake-agy.ts");
 const dirs: string[] = [];
@@ -41,6 +41,17 @@ describe("resumePrompt", () => {
     expect(prompt).toContain("- command(curl -sSI https://example.com)");
     expect(prompt).toContain("Do not retry it.");
     expect(prompt).toContain("what is left");
+  });
+});
+
+describe("stallPrompt", () => {
+  test("says what hung and for how long, and asks for a report instead of a retry", () => {
+    const prompt = stallPrompt("run_command ssh host 'opencode run'", 600_000);
+    expect(prompt).toContain("made no progress for 10m 0s");
+    expect(prompt).toContain("The step that was running: run_command ssh host 'opencode run'");
+    expect(prompt).toContain("Do not start it again the same way.");
+    expect(prompt).toContain("what hung");
+    expect(stallPrompt(undefined, 60_000)).not.toContain("The step that was running");
   });
 });
 
@@ -99,6 +110,42 @@ describe("runTask", () => {
     expect(result.status).toBe("SUCCESS");
     expect(result.steps).toEqual(history);
     expect(updates.at(-1)).toEqual(history);
+  });
+
+  test("resumes a stalled run, telling Antigravity which step hung", async () => {
+    const titles: string[] = [];
+    const req = request("stall-then-report", {
+      stallMs: 300,
+      killGraceMs: 200,
+      resumesAfterStall: 1,
+      onProgress: (title) => titles.push(title),
+    });
+    const result = await runTask(req);
+
+    expect(result.status).toBe("SUCCESS");
+    expect(result.response).toBe("Report: the ssh command hung, so I skipped it.\n");
+    expect(result.stalls).toEqual(["run_command ssh host 'opencode run'"]);
+    expect(result.resumes).toBe(1);
+    expect(titles).toContain(
+      "Antigravity: no progress, stopped run_command ssh host 'opencode run'; resuming (1/1)",
+    );
+    const args = lastArgs(req.record);
+    expect(args.join(" ")).toContain("--conversation conv-123");
+    expect(args.find((arg) => arg.startsWith("--prompt="))).toBe(
+      `--prompt=${stallPrompt("run_command ssh host 'opencode run'", 300)}`,
+    );
+  });
+
+  test("returns the run as stalled once the stall resumes are used up", async () => {
+    const result = await runTask(
+      request("stall", { stallMs: 300, killGraceMs: 200, resumesAfterStall: 1 }),
+    );
+    expect(result.status).toBe("STALLED");
+    expect(result.resumes).toBe(1);
+    expect(result.stalls).toHaveLength(2);
+    const none = await runTask(request("stall", { stallMs: 300, killGraceMs: 200 }));
+    expect(none.status).toBe("STALLED");
+    expect(none.resumes).toBe(0);
   });
 
   test("does not resume when resumesAfterDenial is 0", async () => {

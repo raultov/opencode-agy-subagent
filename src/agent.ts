@@ -31,7 +31,9 @@ export const AGENT_SYSTEM = [
   "",
   "Pass a run's conversation_id only to follow up on the same task. When the report lists actions",
   "that headless mode denied, tell the user which ones need their approval, or do them yourself",
-  "only if they are small, safe and within the task.",
+  "only if they are small, safe and within the task. When a run comes back STALLED, or lists steps",
+  "stopped for making no progress, tell the user which command hung and what is left; do not send",
+  "the same brief again unchanged.",
 ].join("\n");
 
 /** A model as opencode identifies it: `provider/model`, optionally `#variant`. */

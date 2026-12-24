@@ -17,7 +17,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # Trusted publishing needs npm 11.5.1 or later, which comes with Node 24.
+          node-version: 24
           registry-url: https://registry.npmjs.org/
 
       - uses: oven-sh/setup-bun@v2
@@ -39,10 +40,9 @@ jobs:
       - run: bun test
       - run: bun run build
 
+      # No token: npm trusts this workflow (package settings on npmjs.com, Trusted Publisher).
       - name: Publish to npm
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Create GitHub Release
         run: |

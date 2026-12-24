@@ -402,8 +402,10 @@ bun run build
 
 CI runs Biome, the typecheck, the tests and the build on every push to `main`. Pushing a tag
 `vX.Y.Z` that matches `version` in `package.json` runs the same gate, publishes the package to npm
-with provenance (`NPM_TOKEN` repository secret) and creates the GitHub Release from the
-`CHANGELOG.md` section of that version.
+with provenance and creates the GitHub Release from the `CHANGELOG.md` section of that version.
+npm accepts the upload through
+[trusted publishing](https://docs.npmjs.com/trusted-publishers), so there is no token to renew: the
+package's settings on npmjs.com name `release.yml` as its trusted publisher.
 
 ## License
 

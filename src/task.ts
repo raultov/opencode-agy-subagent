@@ -69,14 +69,15 @@ function continueSteps(earlier: readonly AgyStep[], steps: readonly AgyStep[]): 
 function merge(
   runs: readonly [RunResult, ...RunResult[]],
   steps: readonly AgyStep[],
-  elapsedSeconds: number,
+  /** Measured here: the CLI's figure covers more than this run when it continues a conversation. */
+  durationSeconds: number,
 ): TaskResult {
   const first = runs[0];
   const last = runs[runs.length - 1] ?? first;
   const stalls = runs
     .filter((run) => run.status === "STALLED")
     .map((run) => run.stalledStep ?? "unknown step");
-  if (runs.length === 1) return { ...last, resumes: 0, stalls };
+  if (runs.length === 1) return { ...last, durationSeconds, resumes: 0, stalls };
   const unique = (items: readonly string[]): string[] => [...new Set(items)];
   const latest = [...runs].reverse();
   const conversationID = last.conversationID ?? first.conversationID;
@@ -88,7 +89,7 @@ function merge(
     ...(conversationID === undefined ? {} : { conversationID }),
     ...(model === undefined ? {} : { model }),
     ...(usage === undefined ? {} : { usage }),
-    durationSeconds: elapsedSeconds,
+    durationSeconds,
     toolCalls: runs.reduce((sum, run) => sum + run.toolCalls, 0),
     toolErrors: runs.flatMap((run) => run.toolErrors),
     notices: unique(runs.flatMap((run) => run.notices)),
@@ -120,8 +121,9 @@ export async function runTask(request: TaskRequest): Promise<TaskResult> {
     used[last.status] < budget[last.status] &&
     !request.signal.aborted
   ) {
+    const limited = request.timeoutMinutes > 0;
     const minutesLeft = request.timeoutMinutes - (Date.now() - startedAt) / 60_000;
-    if (minutesLeft < MIN_RESUME_MINUTES) break;
+    if (limited && minutesLeft < MIN_RESUME_MINUTES) break;
     const reason = last.status;
     used[reason] += 1;
     listener?.(
@@ -138,7 +140,7 @@ export async function runTask(request: TaskRequest): Promise<TaskResult> {
           ? resumePrompt(last.deniedActions)
           : stallPrompt(last.stalledStep, request.stallMs ?? 0),
       conversationID: last.conversationID,
-      timeoutMinutes: minutesLeft,
+      timeoutMinutes: limited ? minutesLeft : 0,
     });
     runs.push(last);
     earlier = continueSteps(earlier, last.steps);

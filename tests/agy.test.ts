@@ -135,6 +135,8 @@ describe("printTimeout", () => {
     expect(printTimeout(30)).toBe("30m");
     expect(printTimeout(12.5)).toBe("750s");
     expect(printTimeout(0.001)).toBe("1s");
+    // `--print-timeout 0m` waits until the turn completes.
+    expect(printTimeout(0)).toBe("0m");
   });
 });
 
@@ -335,9 +337,26 @@ describe("runAgy", () => {
   test("kills a CLI that outlives its timeout", async () => {
     const req = request("hang", { timeoutMinutes: 0.0005, backstopGraceMs: 50, killGraceMs: 200 });
     const result = await runAgy(req);
-    expect(result.status).toBe("FAILED");
+    expect(result.status).toBe("TIMEOUT");
     expect(result.error).toContain("did not finish");
     expect(alive(recorded(req.record).pid)).toBe(false);
+  });
+
+  test("tells a run the CLI cut short at its time limit from a failed one", async () => {
+    const result = await runAgy(request("print-timeout"));
+    expect(result.status).toBe("TIMEOUT");
+    expect(result.error).toContain("terminated conv-123/task-2 (gh run watch 42, running 13s)");
+    expect(result.response).toBe("Waiting for the pipeline.\n");
+    expect(result.conversationID).toBe("conv-123");
+    expect(result.steps).toEqual([
+      { n: 1, tool: "run_command", target: "gh run watch 42", state: "running" },
+    ]);
+  });
+
+  test("never kills a run without a time limit", async () => {
+    const result = await runAgy(request("slow", { timeoutMinutes: 0, backstopGraceMs: 50 }));
+    expect(result.status).toBe("SUCCESS");
+    expect(result.response).toBe("Slow but done.\n");
   });
 
   test("reports a missing executable", async () => {

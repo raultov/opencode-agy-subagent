@@ -60,7 +60,8 @@ describe("runTask", () => {
     const result = await runTask(request("success"));
     expect(result.status).toBe("SUCCESS");
     expect(result.resumes).toBe(0);
-    expect(result.durationSeconds).toBe(75.4);
+    // The time this run took, not the 75.4 s the CLI reports: it counts a continued conversation whole.
+    expect(result.durationSeconds).toBeLessThan(30);
   });
 
   test("resumes the conversation after a denial and returns the report", async () => {
@@ -159,6 +160,21 @@ describe("runTask", () => {
   test("does not resume when too little time is left", async () => {
     const result = await runTask(request("denied-run", { timeoutMinutes: 0.5 }));
     expect(result.status).toBe("DENIED");
+    expect(result.resumes).toBe(0);
+  });
+
+  test("resumes without a time limit when there is none", async () => {
+    const req = request("deny-then-report", { timeoutMinutes: 0 });
+    const result = await runTask(req);
+    expect(result.status).toBe("SUCCESS");
+    expect(result.resumes).toBe(1);
+    const args = lastArgs(req.record);
+    expect(args[args.indexOf("--print-timeout") + 1]).toBe("0m");
+  });
+
+  test("does not resume a run that reached its time limit", async () => {
+    const result = await runTask(request("print-timeout", { resumesAfterStall: 1 }));
+    expect(result.status).toBe("TIMEOUT");
     expect(result.resumes).toBe(0);
   });
 

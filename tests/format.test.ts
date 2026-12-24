@@ -120,6 +120,19 @@ describe("formatResult", () => {
     expect(stalled).toContain("Error: Antigravity made no progress for 10m 0s");
   });
 
+  test("says how to go on after a run reached its time limit", () => {
+    const timedOut = { status: "TIMEOUT", error: "print timeout after 120m0s" };
+    const out = formatResult(result(timedOut), 10_000);
+    expect(out).toContain("status TIMEOUT");
+    expect(out).toContain("Error: print timeout after 120m0s");
+    expect(out).toContain("still working when the plugin's time limit");
+    expect(out).toContain("call agy_task again with that conversation_id");
+    // Without a conversation there is nothing to go on with.
+    const { conversationID: _, ...unstarted } = result(timedOut);
+    expect(formatResult(unstarted, 10_000)).not.toContain("call agy_task again");
+    expect(formatResult(result(), 10_000)).not.toContain("time limit");
+  });
+
   test("leaves out the CLI's lines about a denial it already lists", () => {
     const out = formatResult(
       result({

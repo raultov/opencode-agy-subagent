@@ -35,6 +35,7 @@ export interface RunRequest {
   readonly conversationID?: string;
   /** Settings for this run only (`agy --settings`); each top-level key replaces the user's. */
   readonly settings?: Readonly<Record<string, unknown>>;
+  /** Wall-clock limit; 0 sets none. */
   readonly timeoutMinutes: number;
   readonly signal: AbortSignal;
   readonly onProgress?: ProgressListener;
@@ -54,8 +55,9 @@ export interface RunRequest {
 export interface RunResult {
   /**
    * CLI terminal status (`SUCCESS`, `ERROR`, …); `CANCELLED`/`FAILED` when no result arrived,
-   * `DENIED` when the run ended without an answer because headless mode denied an action, and
-   * `STALLED` when it was stopped after making no progress.
+   * `DENIED` when the run ended without an answer because headless mode denied an action,
+   * `STALLED` when it was stopped after making no progress, and `TIMEOUT` when it reached
+   * `timeoutMinutes` while still working.
    */
   readonly status: string;
   /** The step that was running when a stalled run was stopped, as `tool target`. */
@@ -78,7 +80,7 @@ export interface RunResult {
   readonly stderrTail: string;
 }
 
-/** `--print-timeout` value: whole minutes as such, anything else in whole seconds. */
+/** `--print-timeout` value: whole minutes as such (`0m` is no limit), else whole seconds. */
 export function printTimeout(minutes: number): string {
   return Number.isInteger(minutes) ? `${minutes}m` : `${Math.max(1, Math.round(minutes * 60))}s`;
 }
@@ -464,8 +466,9 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
 
   // `--print-timeout` makes the CLI finish on its own; this only catches a CLI that hangs past it.
   const backstopMs = request.timeoutMinutes * 60_000 + (request.backstopGraceMs ?? 60_000);
-  const backstop = setTimeout(() => stop("timeout"), backstopMs);
-  backstop.unref();
+  const backstop =
+    request.timeoutMinutes > 0 ? setTimeout(() => stop("timeout"), backstopMs) : undefined;
+  backstop?.unref();
 
   // A run counts as stalled when neither the CLI nor its commands show any sign of life: Antigravity
   // can sit waiting on a command that hangs without output, and no message reaches it mid-turn.
@@ -563,7 +566,8 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
           : `the CLI exited (code ${exitCode ?? "none"}) without a result`;
     return {
       ...base,
-      status: stopReason === "cancelled" ? "CANCELLED" : "FAILED",
+      status:
+        stopReason === "cancelled" ? "CANCELLED" : stopReason === "timeout" ? "TIMEOUT" : "FAILED",
       response: state.streamedText,
       error,
     };
@@ -571,7 +575,9 @@ export async function runAgy(request: RunRequest): Promise<RunResult> {
   const conversationID = asString(result.conversation_id) ?? state.conversationID;
   const durationSeconds = asNumber(result.duration_seconds);
   const usage = parseUsage(result.usage);
-  const status = asString(result.status) ?? "UNKNOWN";
+  // The CLI calls a run its time limit cut short an ERROR, like any other failure.
+  const timedOut = result.finished_reason === "print_timeout";
+  const status = timedOut ? "TIMEOUT" : (asString(result.status) ?? "UNKNOWN");
   const response = asString(result.response) ?? state.streamedText;
   // The CLI calls such a run a success, with an empty answer.
   const denied = status === "SUCCESS" && response.trim() === "" && state.deniedActions.length > 0;

@@ -9,9 +9,10 @@ import {
   AGENT_SYSTEM,
   createAgySubagent,
   PERMISSION_ACTION,
+  settingsFrom,
   TASK_INPUT_SCHEMA,
-  TOOL_DESCRIPTION,
   TOOL_NAME,
+  toolDescription,
 } from "../src/index.js";
 
 const FAKE = join(import.meta.dir, "fixtures", "fake-agy.ts");
@@ -138,13 +139,46 @@ function harness(options: Record<string, unknown>, deny = false): Harness {
   };
 }
 
+describe("toolDescription", () => {
+  const describeWith = (options: Record<string, unknown>) => toolDescription(settingsFrom(options));
+
+  test("states the time limits in force, so a brief need not work around a guess", () => {
+    const byDefault = describeWith({});
+    expect(byDefault).toContain("A run may take up to 120 minutes");
+    expect(byDefault).toContain("after 10 minutes without output");
+    expect(byDefault).toContain("stopped and resumed (once) to carry on without that step");
+    expect(byDefault).toContain("`gh run watch --interval 30`, never looks hung");
+    const own = describeWith({ timeoutMinutes: 45, stallMinutes: 5, resumesAfterStall: 3 });
+    expect(own).toContain("A run may take up to 45 minutes");
+    expect(own).toContain("after 5 minutes without output");
+    expect(own).toContain("resumed (up to 3 times)");
+    expect(describeWith({ resumesAfterStall: 0 })).not.toContain("resumed");
+  });
+
+  test("mentions no limit that is off", () => {
+    const unlimited = describeWith({ timeoutMinutes: 0, stallMinutes: 0 });
+    expect(unlimited).toContain("A run has no time limit");
+    expect(unlimited).not.toContain("up to 0");
+    expect(unlimited).not.toContain("hung");
+  });
+
+  test("asks for the authorised actions when every command is allowed", () => {
+    const open = describeWith({ permissions: { allow: ["command(*)"] } });
+    expect(open).toContain("which of these the user authorised");
+    expect(open).not.toContain("often commands that need network access");
+    const closed = describeWith({ permissions: { allow: ["command(git)"] } });
+    expect(closed).toContain("often commands that need network access");
+    expect(closed).not.toContain("which of these the user authorised");
+  });
+});
+
 describe("agy_task plugin", () => {
   test("registers the tool on the native tool list", async () => {
     const h = harness({});
     await h.setup();
     expect(h.tools).toHaveLength(1);
     expect(h.tools[0]?.name).toBe(TOOL_NAME);
-    expect(h.tools[0]?.description).toBe(TOOL_DESCRIPTION);
+    expect(h.tools[0]?.description).toBe(toolDescription(settingsFrom({})));
     expect(h.tools[0]?.input).toBe(TASK_INPUT_SCHEMA);
     expect(h.tools[0]?.options?.codemode).toBe(false);
   });

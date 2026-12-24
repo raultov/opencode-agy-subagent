@@ -17,7 +17,10 @@ export interface AgySettings {
   readonly model?: string;
   /** Default reasoning effort; unset uses the CLI's own default. */
   readonly effort?: Effort;
-  /** Wall-clock limit per run, passed to `agy --print-timeout`. */
+  /**
+   * Wall-clock limit per run, passed to `agy --print-timeout`; 0 sets none. `stallMinutes` catches
+   * a run that hangs, so this only ends one that keeps busy without ever finishing.
+   */
   readonly timeoutMinutes: number;
   /** Runs allowed at the same time; further calls wait for a free slot. */
   readonly maxConcurrent: number;
@@ -40,7 +43,7 @@ export interface AgySettings {
 
 export const DEFAULT_SETTINGS: AgySettings = {
   executable: "agy",
-  timeoutMinutes: 30,
+  timeoutMinutes: 120,
   maxConcurrent: 2,
   maxOutputChars: 60_000,
   resumesAfterDenial: 2,
@@ -110,7 +113,7 @@ export function settingsFrom(options: Record<string, unknown>): AgySettings {
     executable: optionalString(options, "executable") ?? DEFAULT_SETTINGS.executable,
     ...(model === undefined ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
-    timeoutMinutes: integer(options, "timeoutMinutes", DEFAULT_SETTINGS.timeoutMinutes),
+    timeoutMinutes: integer(options, "timeoutMinutes", DEFAULT_SETTINGS.timeoutMinutes, 0),
     maxConcurrent: integer(options, "maxConcurrent", DEFAULT_SETTINGS.maxConcurrent),
     maxOutputChars: integer(options, "maxOutputChars", DEFAULT_SETTINGS.maxOutputChars),
     ...(permissions === undefined ? {} : { permissions }),

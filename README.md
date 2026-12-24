@@ -91,10 +91,8 @@ Add the plugin to `plugins` in `~/.config/opencode/opencode.json`. opencode inst
 ```jsonc
 {
   "plugins": [
-    {
-      "package": "@raultov/opencode-agy-subagent@0.7.0",
-      "options": { "timeoutMinutes": 30 }
-    }
+    // Or { "package": "…", "options": { … } }, see Options.
+    "@raultov/opencode-agy-subagent@0.8.0"
   ],
   // Ask before every delegation; "always allow" saves the approval for that directory.
   "permissions": [{ "action": "agy", "resource": "*", "effect": "ask" }]
@@ -120,7 +118,7 @@ for the orchestration while Antigravity does the work. To pin one, set `agent.mo
 
 ```jsonc
 {
-  "package": "@raultov/opencode-agy-subagent@0.7.0",
+  "package": "@raultov/opencode-agy-subagent@0.8.0",
   "options": {
     "agent": { "model": "opencode-go/deepseek-v4.1-flash" }
   }
@@ -156,7 +154,7 @@ See also [Why a subagent and not a model provider](#why-a-subagent-and-not-a-mod
 | `executable` | `agy` | CLI executable, looked up on `PATH` unless absolute |
 | `model` | CLI default | Default model slug (`agy models`) |
 | `effort` | CLI default | Default effort: `low`, `medium`, `high`, `xhigh` or `max` |
-| `timeoutMinutes` | `30` | Limit per run, passed to `agy --print-timeout` |
+| `timeoutMinutes` | `120` | Limit per call, resumes included, passed to `agy --print-timeout`; `0` sets none (see [Long runs](#long-runs)) |
 | `maxConcurrent` | `2` | Runs at the same time; further calls wait |
 | `maxOutputChars` | `60000` | Longest result returned; longer answers keep their start and end |
 | `permissions` | none | `allow`, `ask` and `deny` rule lists for `agy_task` runs only (see [Permissions](#permissions)) |
@@ -180,6 +178,22 @@ permission notices and tool errors.
 
 Stopping the opencode call stops the run (SIGTERM, then SIGKILL, to the CLI's process group on
 Linux and macOS).
+
+## Long runs
+
+A run may wait for something slow, such as a test suite or a release pipeline: `timeoutMinutes` (120
+by default) only ends a run that keeps busy without ever finishing. One that hangs is stopped much
+sooner, see [When a run hangs](#when-a-run-hangs).
+
+The tool's description states the limits in force and whether Antigravity may run any command, so
+the calling model does not have to look them up, or split a task and poll to stay under a limit it
+guessed. To wait for a pipeline, a command that prints as it goes is enough, for example
+`gh run watch <id> --exit-status --interval 30`. Tested with agy 1.6.4: a run that waited 33 minutes
+for one command, which printed a line every 30 seconds, ended normally.
+
+When a run does reach the limit, the CLI ends it together with the command in progress. The report
+says `TIMEOUT` and names that command, and the calling model can go on with the same conversation
+by passing its `conversation_id`.
 
 ## When a run hangs
 
@@ -221,9 +235,9 @@ prints it as the run goes on. Run it in a terminal:
 
 ```sh
 # The most recently active conversation
-npx -y -p @raultov/opencode-agy-subagent@0.7.0 agy-follow
+npx -y -p @raultov/opencode-agy-subagent@0.8.0 agy-follow
 # A given conversation: the id the status line shows when the run starts, or its start
-npx -y -p @raultov/opencode-agy-subagent@0.7.0 agy-follow 39712717
+npx -y -p @raultov/opencode-agy-subagent@0.8.0 agy-follow 39712717
 ```
 
 It prints what the run has done so far, then each new step, until Ctrl+C (`--once` stops at the
@@ -305,7 +319,7 @@ delegated runs that same access, allow every Antigravity action:
 
 ```jsonc
 {
-  "package": "@raultov/opencode-agy-subagent@0.7.0",
+  "package": "@raultov/opencode-agy-subagent@0.8.0",
   "options": {
     "permissions": {
       "allow": [

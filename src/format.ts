@@ -71,6 +71,13 @@ export function formatResult(
       `Conversation: ${result.conversationID} (pass it as conversation_id to follow up on this task)`,
     );
   }
+  if (result.status === "TIMEOUT" && result.conversationID !== undefined) {
+    lines.push(
+      "Antigravity was still working when the plugin's time limit (`timeoutMinutes`) ended the run " +
+        "and the commands in progress. If its steps show it was getting somewhere, call agy_task " +
+        "again with that conversation_id: it keeps its context and can finish.",
+    );
+  }
   if (result.stalls.length > 0) {
     lines.push(
       "Stopped for making no progress (no output and no activity), together with the commands " +

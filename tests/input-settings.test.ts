@@ -71,6 +71,10 @@ describe("settingsFrom", () => {
     });
   });
 
+  test("takes timeoutMinutes: 0 as no time limit", () => {
+    expect(settingsFrom({ timeoutMinutes: 0 }).timeoutMinutes).toBe(0);
+  });
+
   test("registers the agent by default and not with agent: false", () => {
     expect(settingsFrom({}).agent).toEqual({ mode: "all" });
     expect(settingsFrom({ agent: true }).agent).toEqual({ mode: "all" });
@@ -87,7 +91,7 @@ describe("settingsFrom", () => {
   test("rejects invalid options by name", () => {
     expect(() => settingsFrom({ executable: "" })).toThrow('option "executable"');
     expect(() => settingsFrom({ effort: "huge" })).toThrow('option "effort"');
-    expect(() => settingsFrom({ timeoutMinutes: 0 })).toThrow('option "timeoutMinutes"');
+    expect(() => settingsFrom({ timeoutMinutes: -1 })).toThrow('option "timeoutMinutes"');
     expect(() => settingsFrom({ maxConcurrent: 1.5 })).toThrow('option "maxConcurrent"');
     expect(() => settingsFrom({ resumesAfterDenial: -1 })).toThrow(
       'option "resumesAfterDenial" must be a non-negative integer',

@@ -202,6 +202,28 @@ switch (mode) {
     setInterval(() => undefined, 1_000);
     break;
   }
+  case "print-timeout": {
+    // Shape seen from agy 1.6.4 when `--print-timeout` expires while a command is running.
+    init();
+    emit({
+      event: "step_update",
+      step_update: {
+        conversation_id: conversation,
+        step_index: 2,
+        state: "ACTIVE",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: { name: "run_command", parameters: { CommandLine: "gh run watch 42" } },
+      },
+    });
+    const error =
+      "print timeout after 30m0s while the agent was waiting on 1 background task(s); the " +
+      "response may be incomplete; terminated conv-123/task-2 (gh run watch 42, running 13s)";
+    process.stderr.write(`error: ${error}\n`);
+    result("ERROR", "Waiting for the pipeline.\n", error, { finished_reason: "print_timeout" });
+    process.exitCode = 3;
+    break;
+  }
   case "slow":
     // Quiet on the stream for a while, then finishes.
     init();

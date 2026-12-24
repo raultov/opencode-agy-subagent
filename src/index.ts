@@ -15,7 +15,7 @@ import { parseTaskInput, TASK_INPUT_SCHEMA } from "./input.js";
 import { antigravityCliDir, runSettings } from "./permissions.js";
 import { progressMetadata, resultMetadata } from "./progress.js";
 import { Semaphore } from "./semaphore.js";
-import { settingsFrom } from "./settings.js";
+import { type AgySettings, settingsFrom } from "./settings.js";
 import { runTask } from "./task.js";
 
 export {
@@ -45,25 +45,54 @@ export const TOOL_NAME = "agy_task";
 /** Permission action asked before each run; its resource is the directory Antigravity works in. */
 export const PERMISSION_ACTION = "agy";
 
-export const TOOL_DESCRIPTION = [
-  "Delegate one complete, self-contained task to Antigravity (Google's coding agent) by running the",
-  "official Antigravity CLI in headless mode in this session's directory. Antigravity works on its",
-  "own with its own tools: it can read and edit files and run commands, within its own permission",
-  "settings, and returns its final answer. Nobody can approve actions during a run: what those",
-  "settings do not allow (often commands that need network access) is denied and listed in the",
-  "report, so you can do it yourself. A run that makes no progress for a while (typically a command",
-  "that hangs) is stopped and resumed once; the report names the step that hung.",
-  "",
-  "Use it for whole tasks worth handing off: investigating a question across the repository,",
-  "implementing a well-scoped change, or reviewing code when a second agent's view helps.",
-  "Antigravity cannot see this conversation, so put the goal, the relevant paths, the constraints",
-  "and the report you expect into `task`. A run usually takes minutes and spends the user's",
-  "Antigravity quota.",
-  "",
-  "Send one complete task per call, or continue the same task with the `conversation_id` a run",
-  "reported. Do not use it as a model for single completions or to drive your own step-by-step",
-  "loop. Review the files it changed before relying on them.",
-].join("\n");
+/** What a run may do. With every command allowed, the brief is what holds Antigravity back. */
+function permissionNote({ permissions }: AgySettings): string {
+  return permissions?.allow?.includes("command(*)")
+    ? "Nobody can approve actions during a run: unless a deny rule blocks them, commands run " +
+        "without asking, those that push, publish or delete included. Say in `task` which of " +
+        "these the user authorised and that the others are off limits."
+    : "Nobody can approve actions during a run: what those settings do not allow (often commands " +
+        "that need network access) is denied and listed in the report, so you can do it yourself.";
+}
+
+/** How long a run may take and what ends it sooner, so that a brief is not built around a guess. */
+function limitsNote({ timeoutMinutes, stallMinutes, resumesAfterStall }: AgySettings): string {
+  const limit =
+    timeoutMinutes === 0
+      ? "A run has no time limit, so it can wait for a test suite or a CI pipeline itself."
+      : `A run may take up to ${timeoutMinutes} minutes, waits for a test suite or a CI pipeline ` +
+        "included; split a task to save time only if it needs longer.";
+  if (stallMinutes === 0) return limit;
+  const resumed =
+    resumesAfterStall === 0
+      ? ""
+      : ` and resumed (${resumesAfterStall === 1 ? "once" : `up to ${resumesAfterStall} times`}) to carry on without that step`;
+  return (
+    `${limit} It is stopped sooner only if it looks hung: after ${stallMinutes} minutes without ` +
+    `output from its commands or any other activity it is stopped${resumed}, and the report names ` +
+    "the step. A command that keeps printing, such as `gh run watch --interval 30`, never looks " +
+    "hung; one that sends its output to a file does if it takes that long."
+  );
+}
+
+/** What the calling model reads about the tool, with the limits the plugin's options set. */
+export function toolDescription(settings: AgySettings): string {
+  return [
+    "Delegate one complete, self-contained task to Antigravity (Google's coding agent) by running " +
+      "the official Antigravity CLI in headless mode in this session's directory. Antigravity " +
+      "works on its own with its own tools: it can read and edit files and run commands, within " +
+      `its own permission settings, and returns its final answer. ${permissionNote(settings)}`,
+    limitsNote(settings),
+    "Use it for whole tasks worth handing off: investigating a question across the repository, " +
+      "implementing a well-scoped change, or reviewing code when a second agent's view helps. " +
+      "Antigravity cannot see this conversation, so put the goal, the relevant paths, the " +
+      "constraints and the report you expect into `task`. A run usually takes minutes and spends " +
+      "the user's Antigravity quota.",
+    "Send one complete task per call, or continue the same task with the `conversation_id` a run " +
+      "reported. Do not use it as a model for single completions or to drive your own step-by-step " +
+      "loop. Review the files it changed before relying on them.",
+  ].join("\n\n");
+}
 
 export function createAgySubagent(): Plugin {
   return define({
@@ -84,7 +113,7 @@ export function createAgySubagent(): Plugin {
       await ctx.tool.transform((editor) => {
         editor.add({
           name: TOOL_NAME,
-          description: TOOL_DESCRIPTION,
+          description: toolDescription(settings),
           input: TASK_INPUT_SCHEMA,
           // On the native tool list the model sees the whole description, including the limits.
           options: { codemode: false },

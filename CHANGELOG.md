@@ -7,6 +7,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+### Changed
+
+- `timeoutMinutes` defaults to 120 (was 30), and `0` sets no limit. Since 0.7.0 a run that hangs is
+  stopped after `stallMinutes`, so the 30 minutes only cut runs that were working: releases that
+  wait for their CI take 19 to 28 minutes. A value set in `opencode.json` still applies.
+- The tool's description states the limits in force: how long a run may take, what counts as a hang
+  and what does not (`gh run watch` prints as it goes, a command that writes to a file does not),
+  and, when the plugin's rules allow every command, that the brief must say which pushes, publishes
+  and deletions the user authorised. Without them, a calling model read the plugin's configuration,
+  split a release into phases and told Antigravity not to use `gh run watch`. The package exports
+  `toolDescription(settings)` in place of `TOOL_DESCRIPTION`.
+- A run that reaches `timeoutMinutes` comes back as `TIMEOUT` instead of `ERROR` or `FAILED`, and the
+  report says how to let it finish.
+
+### Fixed
+
+- The report gives the time the call took. For a follow-up with `conversation_id` it repeated the
+  CLI's figure, which covers more than that run: 63 minutes for one of 22.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added
@@ -151,7 +172,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tool steps that end in `ERROR` (failed or denied) count as tool calls and report the first line
   of their error.
 
-[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/raultov/opencode-agy-subagent/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/raultov/opencode-agy-subagent/compare/v0.4.0...v0.5.0

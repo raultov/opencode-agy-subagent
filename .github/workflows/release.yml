@@ -17,8 +17,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # Trusted publishing needs npm 11.5.1 or later, which comes with Node 24.
-          node-version: 24
+          # Trusted publishing needs npm 11.5.1 or later; Node 26 comes with a newer one.
+          node-version: 26
           registry-url: https://registry.npmjs.org/
 
       - uses: oven-sh/setup-bun@v2
